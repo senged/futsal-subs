@@ -1,0 +1,219 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { replay, project, shares, cfg, report, shareText, alerts, carryForward, goaliePlan } from '../src/engine.js';
+import { fromOldArtifact } from '../src/migrate.js';
+
+const mkTeam = (n = 7, extra = {}) => ({
+  players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'Kid' + i, pos: [], gkOk: true, rot: 2, ...(extra[i] || {}) })),
+  settings: {},
+});
+const mkGame = team => ({ id: 'g', seq: 1, name: 'Test', status: 'live', avail: team.players.map(p => p.id), gkPlan: {}, pins: [], events: [], n: 0 });
+const addLine = (g, t, gk, slots) => g.events.push({ id: 'e' + (++g.n), n: g.n, t, kind: 'line', gk, slots });
+const apply = (g, m, t) => addLine(g, t ?? m.t, m.after.gk, m.after.slots);
+
+// Plays a whole game by always accepting the first suggestion when it is due.
+function autoplay(team, g, { every = 15, onTick } = {}) {
+  const c = cfg(team);
+  for (let t = 0; t < c.G; t += every) {
+    if (onTick) onTick(t, g);
+    const P = project(team, g, t);
+    const m = P.moves[0];
+    if (m && m.t <= t) apply(g, m, t);
+  }
+  return replay(team, g, c.G);
+}
+
+test('replay sums field and goalie time', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  addLine(g, 600, 'p0', ['p5', 'p6', 'p3', 'p4']);
+  const R = replay(team, g, 1200);
+  assert.equal(R.st.p1.field, 600);
+  assert.equal(R.st.p5.field, 600);
+  assert.equal(R.st.p3.field, 1200);
+  assert.equal(R.st.p0.gk, 1200);
+  assert.equal(R.st.p1.bench, 600);
+});
+
+test('full autoplayed game is fair: spread of credit within ~3 min', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  const R = autoplay(team, g);
+  const c = cfg(team);
+  const credits = team.players.map(p => R.st[p.id].field + c.gkWeight * R.st[p.id].gk);
+  const spread = (Math.max(...credits) - Math.min(...credits)) / 60;
+  assert.ok(spread <= 3.5, 'credit spread ' + spread.toFixed(1));
+  const onTotal = team.players.reduce((a, p) => a + R.st[p.id].field + R.st[p.id].gk, 0);
+  assert.equal(onTotal, 5 * c.G);
+});
+
+test('goalies end up with more total minutes (goalie credit < 1)', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  g.gkPlan = { 0: 'p0', 1: 'p0', 2: 'p1', 3: 'p1' };
+  const R = autoplay(team, g);
+  const tot = p => (R.st[p].field + R.st[p].gk) / 60;
+  const others = ['p2', 'p3', 'p4', 'p5', 'p6'].map(tot);
+  const avg = others.reduce((a, b) => a + b, 0) / others.length;
+  assert.ok(tot('p0') - avg > 4, `goalie ${tot('p0').toFixed(1)} vs avg ${avg.toFixed(1)}`);
+  assert.ok(tot('p0') - avg < 13);
+});
+
+test('unplanned sub mid-rhythm: queue reflows from reality and stays fair', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  const c = cfg(team);
+  const R = autoplay(team, g, {
+    onTick: (t, gg) => {
+      // coach does random things at 5:00, 13:30, 30:10
+      if (t === 300 || t === 810 || t === 1810) {
+        const P = project(team, gg, t);
+        const L = P.R.L, bench = P.R.ids.filter(p => P.R.st[p].state === 'bench');
+        addLine(gg, t, L.gk, L.slots.map((p, i) => i === 3 ? bench[bench.length - 1] : p));
+      }
+    },
+  });
+  const credits = team.players.map(p => R.st[p.id].field + c.gkWeight * R.st[p.id].gk);
+  assert.ok((Math.max(...credits) - Math.min(...credits)) / 60 <= 4.5);
+  // after an unplanned sub the next move is timed from it, not from a grid
+  const g2 = mkGame(team);
+  addLine(g2, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  addLine(g2, 200, 'p0', ['p5', 'p2', 'p3', 'p4']);
+  const P = project(team, g2, 210);
+  assert.ok(P.moves[0].t >= 200 + 60, 'next move not immediately after the unplanned sub');
+});
+
+test('catch-up after 21 minutes with no subs ends close to fair', () => {
+  const team = mkTeam(8), g = mkGame(team);
+  const c = cfg(team);
+  const start = project(team, g, 0).moves[0];
+  apply(g, start, 0);
+  for (let t = 1275; t < c.G; t += 15) {
+    const m = project(team, g, t).moves[0];
+    if (m && m.t <= t) apply(g, m, t);
+  }
+  const R = replay(team, g, c.G);
+  const S = shares(team, g, R, null, true);
+  const gap = team.players.map(p => (R.st[p.id].field + c.gkWeight * R.st[p.id].gk - S.target[p.id]) / 60);
+  // extreme case: three kids sat the first 21 minutes; fatigue limits a full catch-up
+  assert.ok(Math.max(...gap) - Math.min(...gap) <= 7, 'end gap ' + (Math.max(...gap) - Math.min(...gap)).toFixed(1));
+});
+
+test('injury and late arrival prorate the fair share', () => {
+  const team = mkTeam(8), g = mkGame(team);
+  g.avail = team.players.map(p => p.id).filter(p => p !== 'p7');
+  const c = cfg(team);
+  const R = autoplay(team, g, {
+    onTick: (t, gg) => {
+      if (t === 1440) gg.events.push({ id: 'a1', n: ++gg.n, t, kind: 'avail', p: 'p7', on: true });
+      if (t === 900) {
+        gg.events.push({ id: 'a2', n: ++gg.n, t, kind: 'avail', p: 'p6', on: false });
+      }
+    },
+  });
+  const S = shares(team, g, R, null, false);
+  assert.ok(R.st.p6.availSec === 900);
+  assert.ok(R.st.p7.availSec === 1440);
+  // late kid's share is about half of a full-game kid's
+  assert.ok(Math.abs(S.target.p7 / S.target.p1 - 0.5) < 0.05);
+  // everyone ends near their share
+  for (const p of S.ids) {
+    const cr = R.st[p].field + c.gkWeight * R.st[p].gk;
+    assert.ok(Math.abs(cr - S.target[p]) / 60 < 4, p + ' off share by ' + ((cr - S.target[p]) / 60).toFixed(1));
+  }
+});
+
+test('rotation nudge is subtle: ~1–4 min between top and low tiers, floor respected', () => {
+  const team = mkTeam(7, { 0: { rot: 3, gkOk: false }, 1: { rot: 3, gkOk: false }, 5: { rot: 1, gkOk: false }, 6: { rot: 1, gkOk: false } });
+  const g = mkGame(team);
+  const R = autoplay(team, g);
+  const tot = p => (R.st[p].field + R.st[p].gk) / 60;
+  const hi = (tot('p0') + tot('p1')) / 2, lo = (tot('p5') + tot('p6')) / 2;
+  assert.ok(hi - lo >= 1 && hi - lo <= 5, `tier gap ${(hi - lo).toFixed(1)}`);
+  for (const p of team.players) assert.ok(tot(p.id) >= cfg(team).floorMin - 0.5, p.id + ' under floor');
+});
+
+test('pinned moves are respected', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  g.pins = [{ id: 'x', t: 240, out: 'p1', in: 'p6' }];
+  const P = project(team, g, 100);
+  const m = P.moves[0];
+  assert.ok(m.swaps.some(s => s.out === 'p1' && s.in === 'p6' && s.pinned));
+});
+
+test('goalie plan pins are followed at segment boundaries', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  g.gkPlan = { 0: 'p0', 1: 'p3', 2: 'p5', 3: 'p6' };
+  const R = autoplay(team, g);
+  assert.ok(R.st.p0.gk >= 700 && R.st.p3.gk >= 700 && R.st.p5.gk >= 700 && R.st.p6.gk >= 700);
+});
+
+test('starting lineup is suggested pre-game and second half start is suggested', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  let P = project(team, g, 0);
+  assert.equal(P.moves[0].kind, 'start');
+  assert.equal(P.moves[0].after.slots.filter(Boolean).length, 4);
+  assert.ok(P.moves.some(m => m.kind === 'half'));
+});
+
+test('share text never leaks hidden fields', () => {
+  const team = mkTeam(7, { 0: { rot: 3 } }), g = mkGame(team);
+  autoplay(team, g);
+  g.status = 'done';
+  const txt = shareText(team, g);
+  assert.ok(!/rot|●|\+\/-/.test(txt));
+  assert.ok(txt.includes('Kid0'));
+});
+
+test('carryForward replaces a wrong name in later entries', () => {
+  const ev = [
+    { kind: 'line', t: 0, gk: 'a', slots: ['b', 'c', 'd', 'e'] },
+    { kind: 'line', t: 100, gk: 'a', slots: ['b', 'c', 'd', 'x'] },
+    { kind: 'line', t: 200, gk: 'a', slots: ['b', 'c', 'y', 'x'] },
+  ];
+  carryForward(ev, 0, 'b', 'z');
+  assert.deepEqual(ev[1].slots, ['z', 'c', 'd', 'x']);
+  assert.deepEqual(ev[2].slots, ['z', 'c', 'y', 'x']);
+});
+
+test('alerts flag a kid sitting too long', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  const P = project(team, g, 9 * 60);
+  const a = alerts(team, g, P);
+  assert.ok(a.some(x => x.p === 'p5' && /sat/.test(x.text)));
+});
+
+const dump = new URL('../private/old-artifact-dump.json', import.meta.url);
+test('old artifact game imports with the same minutes', { skip: !existsSync(dump) }, () => {
+  const old = JSON.parse(readFileSync(dump, 'utf8'));
+  const b = fromOldArtifact(old);
+  const team = b.team, g = b.games[0];
+  const R = replay(team, g, 2880);
+  // independent count from old snapshots
+  const ev = old.games[0].events.sort((a, b) => a.t - b.t), exp = {};
+  ev.forEach((e, i) => { const end = i + 1 < ev.length ? ev[i + 1].t : 2880; [e.gk, ...e.on].forEach(p => (exp[p] = (exp[p] || 0) + end - e.t)); });
+  for (const p in exp) assert.equal(R.st[p].field + R.st[p].gk, exp[p], p);
+  assert.equal(g.status, 'done');
+  const r = report(team, g);
+  assert.equal(r.rows.length, 7);
+});
+
+test('a game finished early reports only the time played', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  g.status = 'done'; g.clock = { half: 1, e: 600, s: null };
+  const r = report(team, g);
+  assert.equal(r.rows.find(x => x.p === 'p1').total, 600);
+  assert.ok(Math.abs(r.rows.find(x => x.p === 'p5').vsEven / 60 + 600 * 4.6 / 7 / 60) < 0.1);
+});
+
+test('backup merge adds games and keeps existing players', async () => {
+  const { mergeBackup, parseBackup, makeBackup } = await import('../src/store.js');
+  const team = mkTeam(3), g = mkGame(team);
+  const b = parseBackup(JSON.stringify(makeBackup(mkTeam(5), [{ ...g, id: 'other' }])));
+  const m = mergeBackup(team, [g], b);
+  assert.equal(m.team.players.length, 5);
+  assert.equal(m.games.length, 2);
+  assert.equal(m.added, 1);
+  assert.throws(() => parseBackup('{"x":1}'));
+});
