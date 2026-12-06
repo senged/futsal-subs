@@ -37,49 +37,75 @@ function upNext(X) {
       <div class="row"><button class="pri big" data-act="doit">Use this five</button><span class="mut small">or tap two tiles above to swap them</span></div>`;
   } else {
     const when = m.kind === 'half' ? '2nd half' : m.due || m.t <= now + 5 ? 'due now' : `in <span data-until="${m.t}">${mmss(m.t - now)}</span> <span class="mut">(~${leftLabel(m.t, c)})</span>`;
-    h = `<section class="card next ${m.due ? 'due' : ''}"><div class="row sp"><h2>Up next · ${when}</h2>${m.kind === 'sub' ? `<button class="mini" data-act="later">Not yet +1m</button>` : ''}</div>`;
+    h = `<section class="card next ${m.due ? 'due' : ''}"><div class="nhead"><h2>Up next · ${when}</h2>${m.kind === 'sub' ? `<button class="mini" data-act="later">+1 min</button>` : ''}</div>`;
     const rows = rowsOf(m, 0, X, true);
     h += rows || '';
     if (!rows && m.kind === 'half') h += `<div class="srow"><span class="stxt mut">Same five as the end of the 1st half</span><button class="pri sgo" data-act="doit">Keep ✓</button></div>`;
   }
-  const later = moves.slice(1, 3);
+  const later = moves.slice(1, 4).filter(r => r.kind !== 'start');
   if (later.length) {
-    h += `<div class="later"><div class="mut small">Later</div>${later.map((r, j) => `<div class="lrow"><span class="lt mut">~${r.kind === 'half' ? '2H' : leftLabel(r.t, c)}</span><div class="lsw">${rowsOf(r, j + 1, X, false)}</div></div>`).join('')}</div>`;
+    const brief = r => {
+      const parts = [];
+      if (r.gk && r.gk.to) parts.push('🧤 ' + esc(X.name(r.gk.to)));
+      r.swaps.filter(s => !s.viaGk).forEach(s => parts.push(`${esc(X.name(s.in))}→${esc(X.name(s.out))}`));
+      return `<b>~${r.kind === 'half' ? '2H' : leftLabel(r.t, c)}</b> ${parts.join(', ') || 'same'}`;
+    };
+    if (X.A.laterOpen) {
+      h += `<div class="later"><button class="lsum" data-act="laterfold">Later ▴</button>${later.map((r, j) => `<div class="lrow"><span class="lt mut">~${r.kind === 'half' ? '2H' : leftLabel(r.t, c)}</span><div class="lsw">${rowsOf(r, j + 1, X, false)}</div></div>`).join('')}</div>`;
+    } else {
+      h += `<button class="lsum" data-act="laterfold"><span class="mut">Later ▾</span> ${later.slice(0, 2).map(brief).join(' · ')}</button>`;
+    }
   }
-  h += `<div class="mut small">Tap a name to change the plan. Nobody moves until you tap <b>Sub</b>. ↶ Undo takes back any sub.</div>`;
   return h + '</section>';
 }
 
-// Plain read of every kid present: on/off clock, minutes vs an even share so far,
-// and one word on what (if anything) to do.
+// Three questions per kid, each a small cell that colors itself when it needs attention:
+//   Now  – how long on court / sitting right now (line = alert time)
+//   Half – share of this half on court (line = even share)
+//   Game – minutes ahead/behind an even share so far (goal minutes count less)
+// A plain-words note appears under a kid only when something is amber or red.
+const tone = lv => lv >= 3 ? 'bad' : lv >= 2 ? 'warn' : '';
+export function nowCell(r, c) {
+  const lim = r.where === 'field' ? c.maxStintMin : r.where === 'bench' ? c.maxSitMin : c.segLen / 60;
+  const w = Math.min(100, 100 * r.cur / (lim * 1.5));
+  const lbl = r.where === 'bench' ? 'sat' : r.where === 'gk' ? '🧤' : 'on';
+  return `<span class="hc ${tone(r.nowLv)}"><i class="hf ${r.where}" style="width:${w.toFixed(1)}%"></i>${r.where === 'gk' ? '' : '<i class="hlim" style="left:66.7%"></i>'}<span class="hl">${lbl} ${mmss(r.cur * 60)}</span></span>`;
+}
+function halfCell(r) {
+  const share = r.hEl ? Math.min(1, r.half / r.hEl) : 0, fair = r.hEl ? r.halfFair / r.hEl : 0;
+  return `<span class="hc ${tone(r.halfLv)}"><i class="hf field" style="width:${(100 * share).toFixed(1)}%"></i><i class="hlim" style="left:${(100 * fair).toFixed(1)}%"></i><span class="hl">${Math.round(r.half)}m</span></span>`;
+}
+export function gameCell(r) {
+  const d = Math.max(-6, Math.min(6, r.diff)), w = Math.abs(d) / 6 * 50;
+  const m = Math.round(r.diff), txt = m > 0 ? '+' + m : m < 0 ? '−' + -m : '±0';
+  return `<span class="hc dv ${tone(r.gameLv)}"><i class="hd ${d < 0 ? 'neg' : 'pos'}" style="${d < 0 ? `right:50%` : `left:50%`};width:${w.toFixed(1)}%"></i><i class="hmid"></i><span class="hl">${txt}</span></span>`;
+}
 function healthCard(X) {
   const { P, now, g, c } = X;
-  const rows = health(P, now);
-  if (!rows.length) return '';
+  const rows = Object.values(X.HL);
+  if (!rows.length || !P.R.L) return '';
   const order = { field: 0, gk: 0, bench: 1 };
   rows.sort((a, b) => b.lv - a.lv || order[a.where] - order[b.where] || a.diff - b.diff);
-  const started = !!P.R.L && g.status !== 'done';
-  // meter: how long on (or off) right now, against the alert time; the tick is the alert
-  const meter = r => {
-    const lim = r.where === 'field' ? c.maxStintMin : r.where === 'bench' ? c.maxSitMin : c.segLen / 60;
-    const full = lim * 1.5, w = Math.min(100, 100 * r.cur / full);
-    const tone = r.where === 'gk' ? 'gk' : r.cur >= lim + 3 ? 'bad' : r.cur >= lim ? 'warn' : r.where;
-    const lbl = r.where === 'bench' ? 'sat' : r.where === 'gk' ? '🧤' : 'on';
-    return `<span class="hmeter"><i class="hf ${tone}" style="width:${w.toFixed(1)}%"></i>${r.where === 'gk' ? '' : `<i class="hlim" style="left:${(100 / 1.5).toFixed(1)}%"></i>`}<span class="hl">${lbl} ${mmss(r.cur * 60)}</span></span>`;
-  };
+  const live = g.status !== 'done';
   const issues = rows.filter(r => r.lv >= 2).length;
   const sp = spread(P);
-  const fair = sp <= 3 ? '<span class="okc">fair ✓</span>' : `<span class="${sp <= 5 ? 'warnc' : 'badc'}">ends ${Math.round(sp)}m apart</span>`;
-  return `<section class="card"><div class="row sp"><h2>Health</h2><span class="small">${started ? `${issues ? `<span class="warnc">${issues} to look at</span> · ` : ''}${fair}` : ''}</span></div>
-    <div class="health">${rows.map(r => `<button class="hrow lv${r.lv} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
-      <span class="hn">${esc(X.name(r.p))}</span>${started ? meter(r) : '<span></span>'}
-      <span class="ht">${r.lv ? esc(r.tag) : ''}</span></button>`).join('')}</div>
-    <div class="mut small">Bar = time on court (green) or sitting (gray) right now; the line is the alert time. Notes call out who's tired, waiting or behind on minutes.</div></section>`;
+  const fair = sp <= 3 ? '<span class="okc">plan ends fair ✓</span>' : `<span class="${sp <= 5 ? 'warnc' : 'badc'}">plan ends ${Math.round(sp)}m apart</span>`;
+  const head = issues ? `<span class="badc">${issues} need${issues > 1 ? '' : 's'} a look</span>` : '<span class="okc">everyone OK</span>';
+  return `<section class="card"><div class="row sp"><h2>Health</h2><span class="small">${live ? head + ' · ' : ''}${fair}</span></div>
+    <div class="health"><div class="hhead"><span></span><span>Now</span><span>This half</span><span>Game ±</span></div>
+    ${rows.map(r => `<button class="hrow lv${r.lv} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+      <span class="hn">${esc(X.name(r.p))}</span>${live ? nowCell(r, c) : '<span></span>'}${halfCell(r)}${gameCell(r)}
+      ${r.lv >= 2 ? `<span class="hnote">${esc(r.tag)}</span>` : ''}</button>`).join('')}</div>
+    <details class="hk"><summary class="small">How to read this</summary><div class="small mut">
+      <b>Now</b>: time on court (green) or sitting (gray) right now; the line is your alert time (${c.maxStintMin} on / ${c.maxSitMin} sitting).<br>
+      <b>This half</b>: share of this half on court or in goal; the line is an even share.<br>
+      <b>Game ±</b>: minutes ahead (right) or behind (left) an even share so far. Goal minutes count ${Math.round(c.gkWeight * 100)}%, so goalies show as owed court time.<br>
+      A cell turns amber or red when it needs attention. The suggestions above already work toward fixing these.</div></details></section>`;
 }
 
 function tile(p, X, where, slotName) {
   const { P, now, A, c } = X, x = P.R.st[p], n = X.name(p);
-  const bal = P.S.balance[p] ?? 0;
+  const bal = (X.HL[p]?.diff ?? 0) * 60;
   const hs = Math.min(c.halves - 1, Math.floor(Math.max(0, now - 1) / c.H)) * c.H;
   const since = Math.max(x.since, hs);
   const started = !!P.R.L;
@@ -205,5 +231,7 @@ export function actionBar(X) {
   const away = !P.R.avail[p];
   if (away) return `<div class="abar"><span>${n} is out</span><button class="pri" data-act="back">Back in</button><button data-act="desel">Cancel</button></div>`;
   const hint = isGk ? 'Tap a bench or court player to put in goal' : onc ? 'Tap a bench player to sub in, or a court player to swap spots' : 'Tap a court player to swap with';
-  return `<div class="abar"><div class="hint"><b>${n}</b> · ${hint}</div><div class="row">${!isGk && L ? '<button data-act="togoal">🧤 To goal</button>' : ''}<button data-act="out">Out (hurt / left)</button><button data-act="desel">Cancel</button></div></div>`;
+  const r = X.HL[p];
+  const facts = r ? `<div class="afacts">${nowCell(r, X.c)}${gameCell(r)}<span class="small ${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${r.lv >= 1 ? esc(r.tag) : `${Math.round(r.half)}m this half`}</span></div>` : '';
+  return `<div class="abar"><div class="hint"><b>${n}</b> · ${hint}</div>${facts}<div class="row">${!isGk && L ? '<button data-act="togoal">🧤 To goal</button>' : ''}<button data-act="out">Out (hurt / left)</button><button data-act="desel">Cancel</button></div></div>`;
 }

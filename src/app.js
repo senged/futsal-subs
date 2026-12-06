@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-11';
+const VERSION = '2026.12.05-12';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -48,7 +48,8 @@ function ctx() {
   const ids = P.R.ids.filter(p => P.R.avail[p] || P.R.st[p].availSec > 0);
   const bench = ids.filter(p => !onc.includes(p) && P.R.avail[p]).sort((a, b) => (P.S.balance[a] ?? 0) - (P.S.balance[b] ?? 0));
   const order = [...onc.filter(p => ids.includes(p)), ...bench, ...ids.filter(p => !P.R.avail[p])];
-  return Object.assign(X, { now, P, L, order, al: E.alerts(team, g, P) });
+  const HL = Object.fromEntries(E.health(P, now).map(r => [r.p, r]));
+  return Object.assign(X, { now, P, L, order, HL, al: E.alerts(team, g, P) });
 }
 
 // ---------- saving / mutation ----------
@@ -111,7 +112,27 @@ function commit(L, X, label) {
   let ev;
   const before = X.L;
   mut(g => { ev = logLine(g, L, X.now); });
-  toast(`${label || describe(before, L)} · ${clockLabel(ev.t, cfg())}`, ev.id);
+  const note = moveNote(before, L, X);
+  toast(`${label || describe(before, L)} · ${clockLabel(ev.t, cfg())}${note ? ' · ' + note : ''}`, ev.id);
+}
+// Blunt check of a sub against health: a heads-up when it works against it, a ✓ when it fixes something.
+function moveNote(before, after, X) {
+  if (!before || !X.HL) return '';
+  const c = cfg(), b = new Set(E.onCourtOf(before)), a = E.onCourtOf(after);
+  const inn = a.filter(p => !b.has(p)), out = [...b].filter(p => !a.includes(p));
+  const warn = [], good = [];
+  for (const p of inn) {
+    const r = X.HL[p]; if (!r) continue;
+    if (r.restMin != null && r.restMin < c.minRestMin) warn.push(`${name(p)} only rested ${mmss(r.restMin * 60)}`);
+    else if (r.diff >= 4) warn.push(`${name(p)} is already +${Math.round(r.diff)}`);
+    else if (r.nowLv >= 2 || r.gameLv >= 2) good.push(`${name(p)} needed it`);
+  }
+  for (const p of out) {
+    const r = X.HL[p]; if (!r) continue;
+    if (r.where === 'field' && r.cur < 2) warn.push(`${name(p)} was only on ${mmss(r.cur * 60)}`);
+    else if (r.gameLv >= 2) warn.push(`${name(p)} is ${Math.round(-r.diff)} behind`);
+  }
+  return warn.length ? '⚠ ' + warn.join(', ') : good.length ? '✓ ' + good.join(', ') : '';
 }
 function toast(text, evId) {
   A.toast = { text, evId, until: Date.now() + 8000 };
@@ -213,6 +234,7 @@ const actions = {
     if (m.kind === 'start') return commit(m.after, X, 'Starting five set');
     return commit(m.after, X);
   },
+  laterfold: () => { A.laterOpen = !A.laterOpen; },
   later: (d, X) => { const m = X.P.moves[0]; if (m) mut(g => { g.holdUntil = Math.max(m.t, X.now) + 60; }, { noUndo: true }); },
   // do one swap (or the goalie change) from the plan, right now
   subone: (d, X) => {
@@ -248,7 +270,8 @@ const actions = {
         rest.forEach(s => g.pins.push({ id: uid('pin'), t: X.now, out: s.out, in: s.in, rest: true }));
       }
     });
-    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}`, ev.id);
+    const note = moveNote(before, nl, X);
+    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}${note ? ' · ' + note : ''}`, ev.id);
   },
   editswap: (d, X) => {
     const i = +d.i, k = +d.k, m = X.P.moves[i], s = m && m.swaps[k];
@@ -279,7 +302,8 @@ const actions = {
     const before = X.L;
     let ev;
     mut(g => { g.pins = (g.pins || []).filter(p => !(p.out === s.orig.out && p.in === s.orig.in)); ev = logLine(g, nl, X.now); });
-    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}`, ev.id);
+    const note = moveNote(before, nl, X);
+    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}${note ? ' · ' + note : ''}`, ev.id);
   },
   clearpins: () => { A.sheet = null; mut(g => { g.pins = []; }); },
   setgk: d => { A.sheet = null; mut(g => { g.gkPlan = { ...(g.gkPlan || {}) }; if (d.p) g.gkPlan[d.i] = d.p; else delete g.gkPlan[d.i]; }); },

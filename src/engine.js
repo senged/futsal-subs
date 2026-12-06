@@ -593,6 +593,19 @@ export function health(P, now) {
     const diff = (x.field + c.gkWeight * x.gk) / 60 - fairCredit;
     const endMin = P.proj[p].total / 60, floorMin = (S.floor[p] || 0) / 60;
     const restMin = x.lastOff != null && x.lastOff >= hs ? (now - x.lastOff) / 60 : null;
+    // this half: minutes on (court or goal) against an even split of the half so far
+    const hEl = Math.max(0, Math.min(now, hs + c.H) - hs) / 60;
+    let half = 0;
+    for (const sg of x.segs) if (sg.s === 'field' || sg.s === 'gk') half += Math.max(0, Math.min(sg.b, now) - Math.max(sg.a, hs));
+    half /= 60;
+    const here = R.ids.filter(q => R.avail[q]).length || 1;
+    const halfFair = hEl * Math.min(1, c.onCourt / here);
+    const halfLv = hEl >= 8 && half === 0 ? 3 : half - halfFair <= -5 ? 2 : 0;
+    const endLv = endMin < floorMin - 0.5 ? 3 : 0;
+    const rd = Math.round(diff); // judge on the number shown
+    const gameLv = Math.max(endLv, rd <= -5 ? 3 : rd <= -3 ? 2 : 0);
+    const nowLv = where === 'field' ? (cur >= c.maxStintMin + 3 ? 3 : cur >= c.maxStintMin ? 2 : 0)
+      : where === 'bench' ? (cur >= c.maxSitMin + 3 ? 3 : cur >= c.maxSitMin ? 2 : 0) : 0;
     let lv = 0, tag = 'OK';
     const set = (l, t) => { if (l > lv) { lv = l; tag = t; } };
     if (where === 'field') {
@@ -604,11 +617,12 @@ export function health(P, now) {
       else if (cur >= c.maxSitMin) set(2, 'Ready to go in');
       else if (started && restMin != null && restMin < c.minRestMin) set(1, 'Just came off');
     }
+    if (halfLv === 3) set(3, 'No time yet this half');
     if (endMin < floorMin - 0.5) set(3, `Heading under ${Math.round(floorMin)} min`);
-    if (diff <= -5) set(3, `${Math.round(-diff)} min behind`);
-    else if (diff <= -3) set(2, `${Math.round(-diff)} min behind`);
-    else if (diff >= 4 && where === 'field') set(1, `${Math.round(diff)} min ahead`);
-    out.push({ p, where, cur, played, fairNow, diff, lv, tag });
+    if (rd <= -5) set(3, `${-rd} min behind`);
+    else if (rd <= -3) set(2, `${-rd} min behind`);
+    else if (rd >= 4 && where === 'field') set(1, `${rd} min ahead`);
+    out.push({ p, where, cur, played, fairNow, diff, lv, tag, half, halfFair, hEl, nowLv, halfLv, gameLv, restMin, endMin, floorMin });
   }
   return out;
 }
