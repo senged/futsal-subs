@@ -23,7 +23,7 @@ export function reportView(X) {
   // log
   const ev = sortEv(g);
   let prev = null;
-  h += `<section class="card"><div class="row sp"><h2>Log</h2><span class="mut small">tap an entry to fix it</span></div>${ev.length ? ev.map(e => {
+  h += `<section class="card"><div class="row sp"><h2>Log</h2><span class="mut small">tap an entry to fix it</span></div><div class="row"><button data-act="addline">+ Add a missed change</button></div>${ev.length ? ev.map(e => {
     let txt = '';
     if (e.kind === 'line') {
       const cur = [e.gk, ...e.slots].filter(Boolean);

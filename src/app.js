@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-4';
+const VERSION = '2026.12.05-5';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -301,20 +301,35 @@ const actions = {
   },
   toastundo: () => { A.toast = null; actions.undo(); },
   // log editing
-  evcycle: d => {
-    // bench → court → goal → bench
-    const dr = A.sheet.draft, p = d.p, c = cfg();
+  evtap: d => {
+    // tap one kid, then another (or an empty spot) to swap places
+    const dr = A.sheet.draft, c = cfg();
+    const tv = $('#evt')?.value; if (tv != null) dr.time = tv;
     while (dr.slots.length < c.field) dr.slots.push(null);
-    const k = dr.slots.indexOf(p);
-    if (dr.gk === p) dr.gk = null;
-    else if (k >= 0) { dr.slots[k] = dr.gk || null; dr.gk = p; }
-    else { const i = dr.slots.findIndex(x => !x); if (i >= 0) dr.slots[i] = p; else if (!dr.gk) dr.gk = p; }
+    const where = p => dr.gk === p ? 'gk' : dr.slots.indexOf(p) >= 0 ? dr.slots.indexOf(p) : null;
+    const put = (p, w) => { if (w === 'gk') dr.gk = p; else if (w != null) dr.slots[w] = p; };
+    if (d.t != null) { // empty spot
+      if (!dr.sel) return;
+      const w = d.t === 'gk' ? 'gk' : +d.t;
+      put(null, where(dr.sel)); put(dr.sel, w); dr.sel = null; return;
+    }
+    if (!dr.sel || dr.sel === d.p) { dr.sel = dr.sel === d.p ? null : d.p; return; }
+    const a = dr.sel, b = d.p, wa = where(a), wb = where(b);
+    put(b, wa); put(a, wb);
+    if (wa == null && wb == null) { dr.sel = b; return; } // two bench kids: just move the selection
+    dr.sel = null;
   },
   saveev: () => {
     const s = A.sheet, c = cfg();
     const v = parseClock($('#evt')?.value);
     const carry = $('#evcarry')?.checked;
     A.sheet = null;
+    if (s.newT != null) {
+      const h = s.newT >= c.H && c.halves > 1 ? 2 : 1;
+      const t = v != null ? E.clamp(h * c.H - v, (h - 1) * c.H, h * c.H - 1) : s.newT;
+      mut(g => g.events.push({ id: uid('e'), n: nextN(g), t, kind: 'line', gk: s.draft.gk, slots: [...s.draft.slots] }));
+      return;
+    }
     mut(g => {
       const e = g.events.find(x => x.id === s.id); if (!e) return;
       const h = e.t >= c.H && c.halves > 1 ? 2 : 1;
@@ -326,6 +341,15 @@ const actions = {
       }
       if (v != null) e.t = E.clamp(h * c.H - v, (h - 1) * c.H, h * c.H - (e.kind === 'line' && e.t === (h - 1) * c.H ? h * c.H : 1));
     });
+  },
+  // a sub that never got logged: pick the time, then the lineup from that moment on
+  addline: () => { A.sheet = { type: 'addline' }; },
+  addlinego: () => {
+    const c = cfg(), v = parseClock($('#alt')?.value), h = +($('#alh')?.value || 1);
+    if (v == null) return;
+    const t = E.clamp(h * c.H - v, (h - 1) * c.H, h * c.H - 1);
+    const prev = E.sortEv(game()).filter(e => e.kind === 'line' && e.t <= t).pop();
+    A.sheet = { type: 'editev', id: null, newT: t, draft: prev ? { gk: prev.gk, slots: [...prev.slots] } : { gk: null, slots: [] } };
   },
   delev: d => {
     if (A.confirm !== 'ev' + d.id) { A.confirm = 'ev' + d.id; return; }

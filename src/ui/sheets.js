@@ -1,5 +1,5 @@
 import { esc, mmss, clockLabel } from './common.js';
-import { onCourtOf, sortEv } from '../engine.js';
+import { onCourtOf, sortEv, slotNames } from '../engine.js';
 
 const wrap = (title, body) => `<div class="scrim" data-act="close"></div><div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="row sp"><h2>${title}</h2><button data-act="close">Close</button></div>${body}</div>`;
 
@@ -65,23 +65,34 @@ export function sheet(X) {
     return wrap(`${esc(n(p))} is out`, onc ? `<div class="mut">Who replaces ${esc(n(p))}?</div><div class="pick big">${bench.map(q => `<button data-act="outrep" data-p="${q}">${esc(n(q))}</button>`).join('')}</div><button data-act="outrep" data-p="">Nobody yet</button>` :
       `<div class="mut">${esc(n(p))} won't be suggested and their fair share stops counting until they're back.</div><button class="pri" data-act="outrep" data-p="">Mark out</button>`);
   }
+  if (s.type === 'addline') {
+    return wrap('Add a missed change', `<div class="mut">When did it happen? Next you'll set who was on from then.</div>
+      <div class="timerow"><span class="mut small">Time left</span><input id="alt" inputmode="numeric" placeholder="m:ss" autocomplete="off">${c.halves > 1 ? `<select id="alh"><option value="1">1st half</option><option value="2">2nd half</option></select>` : ''}<button class="pri" data-act="addlinego">Next</button></div>`);
+  }
   if (s.type === 'editev') {
-    const e = (g.events || []).find(x => x.id === s.id);
+    const isNew = s.newT != null;
+    const e = isNew ? { id: '', kind: 'line', t: s.newT } : (g.events || []).find(x => x.id === s.id);
     if (!e) return '';
     const d = s.draft;
     const h = e.t >= c.H && c.halves > 1 ? 2 : 1;
-    let body = `<div class="row"><label>Time left in ${h === 2 ? '2nd' : '1st'} half <input id="evt" inputmode="numeric" value="${mmss(h * c.H - e.t)}" size="6"></label></div>`;
+    let body = `<div class="row"><label>Time left in ${h === 2 ? '2nd' : '1st'} half <input id="evt" inputmode="numeric" value="${d.time ?? mmss(h * c.H - e.t)}" size="6"></label></div>`;
     if (e.kind === 'line') {
-      body += `<div class="mut small">Tap to cycle bench → court → goal.</div><div class="pick">${X.team.players.filter(p => p.active !== false || d.gk === p.id || d.slots.includes(p.id)).map(p => {
-        const st = d.gk === p.id ? 'goal' : d.slots.includes(p.id) ? 'court' : 'bench';
-        return `<button class="${st === 'goal' ? 'on gkb' : st === 'court' ? 'on' : ''}" data-act="evcycle" data-p="${p.id}">${esc(p.name)}<small> ${st}</small></button>`;
-      }).join('')}</div>
-      <label class="cb"><input type="checkbox" id="evcarry" checked> Fix later entries too (when one name was wrong)</label>`;
+      const sn = slotNames(c.onCourt);
+      const kid = (p, label, slot) => p
+        ? `<button class="${d.sel === p ? 'sel' : ''} ${slot === 'gk' ? 'gkb on' : slot != null ? 'on' : ''}" data-act="evtap" data-p="${p}">${esc(n(p))}${label ? `<small> ${label}</small>` : ''}</button>`
+        : `<button class="empty" data-act="evtap" data-t="${slot}"><small>empty ${label}</small></button>`;
+      const onc = [d.gk, ...d.slots];
+      const bench = X.team.players.filter(p => p.active !== false && !onc.includes(p.id)).map(p => p.id);
+      body += `<div class="mut small">Tap two kids to swap them${d.sel ? ` · <b>${esc(n(d.sel))}</b> selected` : ''}.</div>
+        <h3>Goal</h3><div class="pick">${kid(d.gk, '', 'gk')}</div>
+        <h3>Court</h3><div class="pick">${Array.from({ length: c.field }, (_, i) => kid(d.slots[i], sn[i], i)).join('')}</div>
+        <h3>Bench</h3><div class="pick">${bench.map(p => kid(p, '', null)).join('') || '<span class="mut small">nobody</span>'}</div>
+      ${isNew ? '<div class="mut small">This lineup holds until the next logged change.</div>' : '<label class="cb"><input type="checkbox" id="evcarry" checked> Fix later entries too (when one name was wrong)</label>'}`;
       const ok = d.gk && d.slots.filter(Boolean).length === c.field;
       body += `<div class="row"><button class="pri" data-act="saveev" ${ok ? '' : 'disabled'}>${ok ? 'Save' : `Pick 1 goalie and ${c.field} on court`}</button>`;
     } else body += `<div class="row"><button class="pri" data-act="saveev">Save time</button>`;
-    body += `<button class="danger" data-act="delev" data-id="${e.id}">${A.confirm === 'ev' + e.id ? 'Tap again to delete' : 'Delete entry'}</button></div>`;
-    return wrap(`Fix entry · ${clockLabel(e.t, c)}`, body);
+    body += isNew ? '</div>' : `<button class="danger" data-act="delev" data-id="${e.id}">${A.confirm === 'ev' + e.id ? 'Tap again to delete' : 'Delete entry'}</button></div>`;
+    return wrap(`${isNew ? 'New change' : 'Fix entry'} · ${clockLabel(e.t, c)}`, body);
   }
   if (s.type === 'update') return wrap('Update ready', '<div>A new version is downloaded.</div><button class="pri" data-act="reload">Reload now</button>');
   if (s.type === 'finished') return wrap('Game finished', `<div>Save a backup to Files so this game is safe even if the phone is lost.</div><div class="row"><button class="pri" data-act="backup">Save backup</button><button data-act="share">Share summary</button><button data-act="close">Later</button></div>`);
