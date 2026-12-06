@@ -332,3 +332,16 @@ test('a goalie moving out to the court starts with fresh legs', () => {
   // 9 min with 8 in goal is credit 1 + 0.6*8 = 5.8 vs field kids 9: the goalie is not "ahead"
   assert.ok(h.p0.diff < h.p2.diff);
 });
+
+test('health shows total sit time and keeps kids who are out, without warnings', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  g.events.push({ id: 'o', n: 50, t: 120, kind: 'avail', p: 'p6', on: false });
+  const t = 10 * 60, P = project(team, g, t);
+  const h = Object.fromEntries(health(P, t).map(r => [r.p, r]));
+  assert.ok(Math.abs(h.p5.sat - 10) < 0.01);
+  assert.equal(h.p6.where, 'away');
+  assert.equal(h.p6.lv, 0);
+  assert.ok(Math.abs(h.p6.sat - 2) < 0.01, 'sat only while here');
+  assert.match(h.p5.tag, /sat 10 of 10/);
+});

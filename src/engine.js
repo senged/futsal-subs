@@ -582,9 +582,11 @@ export function health(P, now) {
   const out = [];
   for (const p of R.ids) {
     const x = R.st[p];
-    if (!R.avail[p]) continue;
-    const where = x.state;
-    const cur = started ? (now - Math.max(x.since, hs)) / 60 : 0;
+    if (!R.avail[p] && !x.availSec) continue; // never here this game
+    const where = x.state, away = where === 'away';
+    const cur = away ? (now - x.since) / 60 : started ? (now - Math.max(x.since, hs)) / 60 : 0;
+    // whole game so far, while here: on court, in goal, sitting
+    const fieldM = x.field / 60, gkM = x.gk / 60, sat = x.bench / 60, present = x.availSec / 60;
     const played = (x.field + x.gk) / 60;
     // even share so far, in real minutes, for the time this kid has been here
     const fairNow = S.projAvail[p] ? (S.even[p] || 0) * x.availSec / S.projAvail[p] / 60 : 0;
@@ -595,19 +597,20 @@ export function health(P, now) {
     const restMin = x.lastOff != null && x.lastOff >= hs ? (now - x.lastOff) / 60 : null;
     // this half: minutes on (court or goal) against an even split of the half so far
     const hEl = Math.max(0, Math.min(now, hs + c.H) - hs) / 60;
-    let half = 0;
-    for (const sg of x.segs) if (sg.s === 'field' || sg.s === 'gk') half += Math.max(0, Math.min(sg.b, now) - Math.max(sg.a, hs));
-    half /= 60;
+    const hm = { field: 0, gk: 0, bench: 0 };
+    for (const sg of x.segs) if (hm[sg.s] != null) hm[sg.s] += Math.max(0, Math.min(sg.b, now) - Math.max(sg.a, hs)) / 60;
+    const half = hm.field + hm.gk, halfGk = hm.gk, halfSat = hm.bench;
     const here = R.ids.filter(q => R.avail[q]).length || 1;
     const halfFair = hEl * Math.min(1, c.onCourt / here);
-    const halfLv = hEl >= 8 && half === 0 ? 3 : half - halfFair <= -5 ? 2 : 0;
+    const halfLv = away ? 0 : hEl >= 8 && half === 0 && halfSat >= 8 ? 3 : half - halfFair <= -5 ? 2 : 0;
     const endLv = endMin < floorMin - 0.5 ? 3 : 0;
     const rd = Math.round(diff); // judge on the number shown
-    const gameLv = Math.max(endLv, rd <= -5 ? 3 : rd <= -3 ? 2 : 0);
+    const gameLv = away ? 0 : Math.max(endLv, rd <= -5 ? 3 : rd <= -3 ? 2 : 0);
     const nowLv = where === 'field' ? (cur >= c.maxStintMin + 3 ? 3 : cur >= c.maxStintMin ? 2 : 0)
       : where === 'bench' ? (cur >= c.maxSitMin + 3 ? 3 : cur >= c.maxSitMin ? 2 : 0) : 0;
     let lv = 0, tag = 'OK';
-    const set = (l, t) => { if (l > lv) { lv = l; tag = t; } };
+    const notes = [];
+    const set = (l, t) => { notes.push([l, t]); if (l > lv) { lv = l; tag = t; } };
     if (where === 'field') {
       if (cur >= c.maxStintMin + 3) set(3, 'Tired · sub out');
       else if (cur >= c.maxStintMin) set(2, 'Getting tired');
@@ -617,12 +620,18 @@ export function health(P, now) {
       else if (cur >= c.maxSitMin) set(2, 'Ready to go in');
       else if (started && restMin != null && restMin < c.minRestMin) set(1, 'Just came off');
     }
-    if (halfLv === 3) set(3, 'No time yet this half');
-    if (endMin < floorMin - 0.5) set(3, `Heading under ${Math.round(floorMin)} min`);
-    if (rd <= -5) set(3, `${-rd} min behind`);
-    else if (rd <= -3) set(2, `${-rd} min behind`);
-    else if (rd >= 4 && where === 'field') set(1, `${rd} min ahead`);
-    out.push({ p, where, cur, played, fairNow, diff, lv, tag, half, halfFair, hEl, nowLv, halfLv, gameLv, restMin, endMin, floorMin });
+    const satOf = ` · sat ${Math.round(sat)} of ${Math.round(present)}`;
+    if (away) tag = 'Out · not counted while out';
+    else {
+      if (halfLv === 3) set(3, 'No time yet this half');
+      if (endMin < floorMin - 0.5) set(3, `Heading under ${Math.round(floorMin)} min` + satOf);
+      if (rd <= -5) set(3, `${-rd} min behind` + satOf);
+      else if (rd <= -3) set(2, `${-rd} min behind` + satOf);
+      else if (rd >= 4 && where === 'field') set(1, `${rd} min ahead`);
+    }
+    // the note lists every amber/red issue, worst first ("Waiting too long · 8 min behind · sat 13 of 20")
+    if (lv >= 2) tag = notes.filter(n => n[0] >= 2).sort((a, b) => b[0] - a[0]).map(n => n[1]).join(' · ');
+    out.push({ p, where, cur, played, fairNow, diff, lv, tag, half, halfGk, halfSat, halfFair, hEl, nowLv, halfLv, gameLv, restMin, endMin, floorMin, fieldM, gkM, sat, present });
   }
   return out;
 }
