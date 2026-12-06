@@ -7,10 +7,12 @@ export function reportView(X) {
   const n = X.name;
   const sn = slotNames(c.onCourt);
   let h = `<section class="card"><div class="row sp"><h2>${esc(g.name)}</h2><span class="mut">${esc(g.date || '')} · ${g.status}</span></div>
+    <details><summary class="small">Edit name / date</summary><div class="row"><input data-ch="gmeta" data-k="name" value="${esc(g.name)}" aria-label="Game name" autocomplete="off"><input type="date" data-ch="gmeta" data-k="date" value="${esc(g.date || '')}" aria-label="Date"></div></details>
     <div class="final"><b>${r.score.us}</b> – <b>${r.score.them}</b></div>
     <div class="row">${g.status === 'done' ? '<button data-act="reopen">Reopen game</button>' : '<button data-act="finish">Finish game</button>'}<button class="pri" data-act="share">Share summary</button><button data-act="backup">Save backup</button></div></section>`;
   // goals
-  h += `<section class="card"><h2>Goals</h2>${r.goals.length ? r.goals.map(e => `<button class="mrow" data-act="sheet" data-v="scorer" data-id="${e.id}"><b>${clockLabel(e.t, c)}</b> ${e.side === 'us' ? `⚽ Us — ${e.scorer ? esc(n(e.scorer)) : '<span class="warnc">? tap to add scorer</span>'}${e.assist ? ` <span class="mut">(assist ${esc(n(e.assist))})</span>` : ''}` : '<span class="mut">Them</span>'}</button>`).join('') : '<span class="mut">No goals logged.</span>'}</section>`;
+  h += `<section class="card"><h2>Goals</h2>${r.goals.length ? r.goals.map(e => `<button class="mrow" data-act="sheet" data-v="scorer" data-id="${e.id}"><b>${clockLabel(e.t, c)}</b> ${e.side === 'us' ? `⚽ Us — ${e.scorer ? esc(n(e.scorer)) : '<span class="warnc">? tap to add scorer</span>'}${e.assist ? ` <span class="mut">(assist ${esc(n(e.assist))})</span>` : ''}` : '<span class="mut">Them</span>'}</button>`).join('') : '<span class="mut">No goals logged.</span>'}
+    <div class="row"><button data-act="addgoal" data-v="us">+ Our goal</button><button data-act="addgoal" data-v="them">+ Their goal</button><span class="mut small">tap a goal to fix time or scorer</span></div></section>`;
   // minutes
   const rows = [...r.rows].sort((a, b) => b.total - a.total);
   h += `<section class="card"><h2>Playing time</h2><div class="scroll"><table><tr><th>Player</th><th>Total</th><th>Field</th><th>Goal</th><th title="credit vs even share; goal minutes count ${Math.round(c.gkWeight * 100)}%">Fair ±</th><th>Shifts</th><th>Long sit</th><th>⚽</th>${c.showPM ? '<th>+/−</th>' : ''}</tr>

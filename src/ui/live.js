@@ -116,7 +116,12 @@ export function live(X) {
     const bench = X.order.filter(p => !onc.has(p) && P.R.avail[p]);
     const away = X.team.players.filter(p => (g.avail || []).includes(p.id) || P.R.st[p.id]?.availSec).map(p => p.id).filter(p => !P.R.avail[p]);
     h += `<section class="card"><div class="row sp"><h2>Court</h2><button data-act="undo" ${A.undo.length ? '' : 'disabled'}>↶ Undo</button></div>${court(X)}
-      <h2>Bench</h2><div class="tiles bench">${bench.map(p => tile(p, X, 'bench')).join('') || '<span class="mut">Nobody on the bench</span>'}${away.map(p => tile(p, X, 'away')).join('')}</div></section>`;
+      <h2>Bench</h2><div class="tiles bench">${bench.map(p => tile(p, X, 'bench')).join('') || '<span class="mut">Nobody on the bench</span>'}${away.map(p => tile(p, X, 'away')).join('')}</div>`;
+    // roster kids who weren't checked in: one tap when they show up
+    const seen = new Set([...onc, ...bench, ...away]);
+    const notHere = g.status === 'done' ? [] : X.team.players.filter(p => p.active !== false && !seen.has(p.id));
+    if (notHere.length) h += `<div class="nothere"><span class="mut small">Not here yet · tap when they arrive</span><div class="chips">${notHere.map(p => `<button class="chip" data-act="arrive" data-p="${p.id}">+ ${esc(p.name)}</button>`).join('')}</div></div>`;
+    h += `</section>`;
   }
   h += `<section class="card"><div class="row sp"><h2>Activity</h2><span class="mut small"><i class="key f2"></i>field <i class="key gk"></i>goal <i class="key bn"></i>bench · − = short</span></div>${activity(X)}<div class="row"><button data-act="tab" data-v="timeline">Full timeline</button><button data-act="tab" data-v="report">Log &amp; report</button></div></section>`;
   return h;

@@ -21,18 +21,22 @@ export function sheet(X) {
   if (s.type === 'scorer') {
     const e = (g.events || []).find(x => x.id === s.id);
     if (!e) return '';
-    const L = P.R.L;
     // who was on court when the goal happened
     let onAt = [];
     for (const x of sortEv(g)) { if (x.t > e.t) break; if (x.kind === 'line') onAt = [...x.slots, x.gk].filter(Boolean); }
-    const others = avail.filter(p => !onAt.includes(p));
+    const everyone = X.team.players.filter(p => p.active !== false || p.id === e.scorer || p.id === e.assist).map(p => p.id);
+    const others = everyone.filter(p => !onAt.includes(p));
     const field = s.field || 'scorer';
     const cur = e[field];
+    const h = e.t >= c.H && c.halves > 1 ? 2 : 1;
+    const timeRow = `<div class="timerow"><span class="mut small">Time left</span><input id="gt" inputmode="numeric" value="${mmss(h * c.H - e.t)}" autocomplete="off">${c.halves > 1 ? `<select id="gh"><option value="1" ${h === 1 ? 'selected' : ''}>1st half</option><option value="2" ${h === 2 ? 'selected' : ''}>2nd half</option></select>` : ''}<button data-act="goaltime">Set time</button></div>`;
+    const sideRow = `<div class="row"><button data-act="goalside">${e.side === 'us' ? 'It was their goal' : 'It was our goal'}</button><button class="danger" data-act="delev" data-id="${e.id}">${A.confirm === 'ev' + e.id ? 'Tap again to delete goal' : 'Delete goal'}</button></div>`;
+    if (e.side !== 'us') return wrap(`Their goal · ${clockLabel(e.t, c)}`, timeRow + sideRow + '<div class="row"><button class="pri" data-act="close">Done</button></div>');
     return wrap(field === 'assist' ? 'Assist by?' : `Goal! ${clockLabel(e.t, c)} — who scored?`, `
       <div class="pick big">${onAt.map(p => `<button class="${cur === p ? 'on' : ''}" data-act="setscorer" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>
-      ${s.more ? `<div class="pick">${others.map(p => `<button class="${cur === p ? 'on' : ''}" data-act="setscorer" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>` : `<button data-act="scorermore">Bench / other…</button>`}
-      <div class="row"><button data-act="setscorer" data-p="">${field === 'assist' ? 'No assist' : 'Skip'}</button>${field === 'scorer' && e.scorer ? '<button data-act="scorerassist">Add assist</button>' : ''}</div>
-      <div class="row"><button class="danger" data-act="delev" data-id="${e.id}">${A.confirm === 'ev' + e.id ? 'Tap again to delete goal' : 'Delete goal'}</button></div>`);
+      ${s.more || !onAt.length ? `<div class="pick">${others.map(p => `<button class="${cur === p ? 'on' : ''}" data-act="setscorer" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>` : `<button data-act="scorermore">Bench / other…</button>`}
+      <div class="row"><button data-act="setscorer" data-p="">${field === 'assist' ? 'No assist' : cur ? 'No scorer' : 'Skip'}</button>${field === 'scorer' && e.scorer ? '<button data-act="scorerassist">Add assist</button>' : ''}</div>
+      ${field === 'scorer' ? timeRow + sideRow : ''}`);
   }
   if (s.type === 'gkseg') {
     const i = s.i, cur = (g.gkPlan || {})[i];

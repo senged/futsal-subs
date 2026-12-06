@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-3';
+const VERSION = '2026.12.05-4';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -198,6 +198,11 @@ const actions = {
     const p = A.sel; A.sel = null;
     mut(g => g.events.push({ id: uid('e'), n: nextN(g), t: X.now, kind: 'avail', p, on: true }));
   },
+  arrive: (d, X) => {
+    let id;
+    mut(g => { id = uid('e'); g.events.push({ id, n: nextN(g), t: X.now, kind: 'avail', p: d.p, on: true }); });
+    toast(`${X.name(d.p)} arrived · ${clockLabel(X.now, cfg())}`, id);
+  },
   here: (d, X) => mut(g => {
     g.avail = (g.avail || []).includes(d.p) ? g.avail.filter(x => x !== d.p) : [...(g.avail || []), d.p];
     if (!(g.events || []).some(e => e.t > 0)) g.events = [];
@@ -238,6 +243,23 @@ const actions = {
     A.sheet = field === 'scorer' && d.p && cfg().askAssist ? { type: 'scorer', id: s.id, field: 'assist' } : null;
   },
   scorermore: () => { A.sheet.more = true; },
+  // goals added or fixed after the fact (Report tab)
+  addgoal: (d, X) => {
+    let id;
+    const c = cfg(), t = Math.min(X.now, c.G);
+    mut(g => { id = uid('e'); g.events.push({ id, n: nextN(g), t, kind: 'goal', side: d.v }); });
+    A.sheet = { type: 'scorer', id };
+  },
+  goaltime: () => {
+    const c = cfg(), v = parseClock($('#gt')?.value), h = +($('#gh')?.value || 1);
+    if (v == null) return;
+    const id = A.sheet.id;
+    mut(g => { const e = g.events.find(x => x.id === id); if (e) e.t = Math.max((h - 1) * c.H, Math.min(h * c.H, h * c.H - v)); });
+  },
+  goalside: () => {
+    const id = A.sheet.id;
+    mut(g => { const e = g.events.find(x => x.id === id); if (e) { e.side = e.side === 'us' ? 'them' : 'us'; if (e.side === 'them') { e.scorer = null; e.assist = null; } } });
+  },
   scorerassist: () => { A.sheet = { type: 'scorer', id: A.sheet.id, field: 'assist' }; },
   clock: (d, X) => mut(g => {
     const e = elapsed(g), h = g.clock?.half || 1;
@@ -417,6 +439,7 @@ document.addEventListener('change', ev => {
   const t = ev.target, d = t.dataset, c = d.ch;
   if (!c) return;
   A.lastTouch = Date.now();
+  if (c === 'gmeta') { const g = game(); if (g && (d.k !== 'name' || t.value.trim())) { g[d.k] = t.value.trim(); saveG(g); } }
   if (c === 'pname') { const p = A.team.players.find(q => q.id === d.p); if (t.value.trim()) p.name = t.value.trim(); saveT(); }
   if (c === 'note') { const p = A.team.players.find(q => q.id === d.p); p.note = t.value.trim(); saveT(); }
   if (c === 'set') {
