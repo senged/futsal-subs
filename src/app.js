@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-7';
+const VERSION = '2026.12.05-11';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -302,6 +302,19 @@ const actions = {
     mut(g => { id = uid('e'); g.events.push({ id, n: nextN(g), t, kind: 'goal', side: d.v }); });
     A.sheet = { type: 'scorer', id };
   },
+  themplus: (d, X) => {
+    const t = Math.min(X.now, cfg().G);
+    mut(g => g.events.push({ id: uid('e'), n: nextN(g), t, kind: 'goal', side: 'them' }));
+  },
+  themminus: () => mut(g => {
+    const last = E.sortEv(g).filter(e => e.kind === 'goal' && e.side === 'them').pop();
+    if (last) g.events = g.events.filter(e => e !== last);
+  }),
+  delgoal: d => {
+    if (A.confirm !== 'ev' + d.id) { A.confirm = 'ev' + d.id; return; }
+    A.confirm = null;
+    mut(g => { g.events = g.events.filter(e => e.id !== d.id); });
+  },
   goaltime: () => {
     const c = cfg(), v = parseClock($('#gt')?.value), h = +($('#gh')?.value || 1);
     if (v == null) return;
@@ -329,10 +342,12 @@ const actions = {
     if (v == null) return;
     A.sheet = null;
     mut(g => setE(g, (g.clock?.half || 1) * cfg().H - v), { noUndo: true });
+    toast('Clock set');
   },
   sethalf: d => { A.sheet = null; mut(g => { g.clock = { half: +d.v, e: (+d.v - 1) * cfg().H, s: null }; }, { noUndo: true }); },
   half2: () => mut(g => { g.clock = { half: 2, e: cfg().H, s: null }; }, { noUndo: true }),
   finish: () => { mut(g => { g.clock = { ...(g.clock || {}), e: elapsed(g), s: null }; g.status = 'done'; }); wakeLock(false); A.sheet = { type: 'finished' }; },
+  finishask: () => { if (A.confirm !== 'finish') { A.confirm = 'finish'; return; } A.confirm = null; actions.finish(); },
   reopen: () => mut(g => { g.status = 'live'; }),
   undo: () => {
     const u = A.undo.pop(), g = game();
@@ -506,7 +521,7 @@ document.addEventListener('click', ev => {
   if (!b || b.disabled) return;
   A.lastTouch = Date.now();
   const d = b.dataset, a = d.act;
-  if (!['delgame', 'delev', 'archive', 'mergep'].includes(a)) A.confirm = null;
+  if (!['delgame', 'delev', 'delgoal', 'archive', 'mergep', 'finishask'].includes(a)) A.confirm = null;
   const f = actions[a];
   if (!f) return;
   const r = f(d, ctx());

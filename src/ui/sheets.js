@@ -12,6 +12,27 @@ export function sheet(X) {
   if (s.type === 'alerts') {
     return wrap('Watch', X.al.length ? X.al.map(a => `<div class="alert lv${a.lv}">${esc(a.text)}</div>`).join('') : '<div class="mut">Nothing to watch right now.</div>');
   }
+  if (s.type === 'score') {
+    const goals = sortEv(g).filter(e => e.kind === 'goal');
+    const ours = goals.filter(e => e.side === 'us'), theirs = goals.length - ours.length;
+    return wrap('Score', `
+      <h3>Them</h3>
+      <div class="row stepper"><button data-act="themminus" ${theirs ? '' : 'disabled'} aria-label="Remove a goal for them">−</button><b>${theirs}</b><button data-act="themplus" aria-label="Add a goal for them">+</button></div>
+      <h3>Us · ${ours.length}</h3>
+      ${ours.map(e => `<div class="row sp grow"><button class="link" data-act="sheet" data-v="scorer" data-id="${e.id}"><b>${clockLabel(e.t, c)}</b> ${e.scorer ? esc(n(e.scorer)) : '<span class="mut">no scorer</span>'}</button><button class="small danger" data-act="delgoal" data-id="${e.id}">${A.confirm === 'ev' + e.id ? 'Tap again to remove' : 'Remove'}</button></div>`).join('') || '<div class="mut small">No goals for us yet.</div>'}
+      <div class="row"><button data-act="addgoal" data-v="us">+ Our goal</button><button class="pri" data-act="close">Done</button></div>
+      <div class="mut small">Tap one of our goals to change the scorer or time. ↶ Undo works here too.</div>`);
+  }
+  if (s.type === 'more') {
+    const ck = g.clock || { half: 1 }, h = ck.half || 1, done = g.status === 'done';
+    return wrap('Clock & game', `
+      ${done ? '' : `<h3>Nudge the clock</h3><div class="row sp adj"><button data-act="adj" data-v="-60">−1m</button><button data-act="adj" data-v="-10">−10s</button><button data-act="adj" data-v="10">+10s</button><button data-act="adj" data-v="60">+1m</button></div>
+      <h3>Match the ref's clock</h3><div class="row"><input id="clkin" inputmode="numeric" placeholder="time left, e.g. 21:30" autocomplete="off"><button class="pri" data-act="setclk">Set</button></div>
+      ${c.halves > 1 ? `<div class="row"><button data-act="sethalf" data-v="${h === 2 ? 1 : 2}">Switch to ${h === 2 ? '1st' : '2nd'} half</button></div>` : ''}`}
+      <h3>Game</h3><div class="row"><button data-act="sheet" data-v="score">Edit score</button><button data-act="tab" data-v="timeline">Timeline &amp; goalies</button><button data-act="tab" data-v="report">Log &amp; report</button></div>
+      ${done ? '<div class="row"><button data-act="reopen">Reopen game</button></div>' : `<div class="row"><button class="danger" data-act="finishask">${A.confirm === 'finish' ? 'Tap again to finish the game' : 'Finish game now'}</button></div>`}
+      <div class="mut small">Game bar: shaded = played · 🧤 yellow tick = goalie turn · dark tick = sub done · faint tick = planned · dots = goals.</div>`);
+  }
   if (s.type === 'setclock') {
     const ck = g.clock || { half: 1 };
     return wrap('Set the clock', `<div class="mut">Type the time left in the ${ck.half === 2 ? '2nd' : '1st'} half, as the ref's clock shows it.</div>

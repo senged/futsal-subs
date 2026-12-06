@@ -1,5 +1,5 @@
 import { esc, mmss, clockLabel, leftLabel, badge, strip, mins } from './common.js';
-import { slotNames, onCourtOf, spread, health } from '../engine.js';
+import { slotNames, onCourtOf, spread, health, scoreOf, sortEv } from '../engine.js';
 
 // 📌 only for swaps the coach picked, not for the rest of a change being done one kid at a time
 const isPinned = (g, s) => (g.pins || []).some(p => p.out === s.out && p.in === s.in && !p.rest);
@@ -53,20 +53,28 @@ function upNext(X) {
 // Plain read of every kid present: on/off clock, minutes vs an even share so far,
 // and one word on what (if anything) to do.
 function healthCard(X) {
-  const { P, now, g } = X;
+  const { P, now, g, c } = X;
   const rows = health(P, now);
   if (!rows.length) return '';
   const order = { field: 0, gk: 0, bench: 1 };
   rows.sort((a, b) => b.lv - a.lv || order[a.where] - order[b.where] || a.diff - b.diff);
-  const started = !!P.R.L;
-  const st = r => !started ? '' : r.where === 'bench' ? `sat ${mmss(r.cur * 60)}` : `${r.where === 'gk' ? '🧤 ' : 'on '}${mmss(r.cur * 60)}`;
+  const started = !!P.R.L && g.status !== 'done';
+  // meter: how long on (or off) right now, against the alert time; the tick is the alert
+  const meter = r => {
+    const lim = r.where === 'field' ? c.maxStintMin : r.where === 'bench' ? c.maxSitMin : c.segLen / 60;
+    const full = lim * 1.5, w = Math.min(100, 100 * r.cur / full);
+    const tone = r.where === 'gk' ? 'gk' : r.cur >= lim + 3 ? 'bad' : r.cur >= lim ? 'warn' : r.where;
+    const lbl = r.where === 'bench' ? 'sat' : r.where === 'gk' ? '🧤' : 'on';
+    return `<span class="hmeter"><i class="hf ${tone}" style="width:${w.toFixed(1)}%"></i>${r.where === 'gk' ? '' : `<i class="hlim" style="left:${(100 / 1.5).toFixed(1)}%"></i>`}<span class="hl">${lbl} ${mmss(r.cur * 60)}</span></span>`;
+  };
   const issues = rows.filter(r => r.lv >= 2).length;
-  return `<section class="card"><div class="row sp"><h2>Health</h2><span class="mut small">${issues ? `${issues} to look at` : started ? 'all good' : ''}</span></div>
+  const sp = spread(P);
+  const fair = sp <= 3 ? '<span class="okc">fair ✓</span>' : `<span class="${sp <= 5 ? 'warnc' : 'badc'}">ends ${Math.round(sp)}m apart</span>`;
+  return `<section class="card"><div class="row sp"><h2>Health</h2><span class="small">${started ? `${issues ? `<span class="warnc">${issues} to look at</span> · ` : ''}${fair}` : ''}</span></div>
     <div class="health">${rows.map(r => `<button class="hrow lv${r.lv} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
-      <span class="hn">${esc(X.name(r.p))}</span><span class="hs ${r.where}">${st(r)}</span>
-      <span class="hm">${Math.round(r.played)}<small>/${Math.round(r.fairNow)}</small></span>
+      <span class="hn">${esc(X.name(r.p))}</span>${started ? meter(r) : '<span></span>'}
       <span class="ht">${r.lv ? esc(r.tag) : ''}</span></button>`).join('')}</div>
-    <div class="mut small">Minutes played / even share so far.${g.status === 'done' ? '' : ' Tap a name to pick that kid for a swap.'}</div></section>`;
+    <div class="mut small">Bar = time on court (green) or sitting (gray) right now; the line is the alert time. Notes call out who's tired, waiting or behind on minutes.</div></section>`;
 }
 
 function tile(p, X, where, slotName) {
@@ -98,15 +106,6 @@ function court(X) {
   return `<div class="tiles">${L.slots.map((_, i) => t(i)).join('')}${gk}</div>`;
 }
 
-export function alertLine(X) {
-  const { al, P } = X;
-  const sp = spread(P);
-  const fair = sp <= 3 ? `<span class="okc">Fair ✓</span>` : sp <= 5 ? `<span class="warnc">Ends ${Math.round(sp)}m apart</span>` : `<span class="badc">Ends ${Math.round(sp)}m apart</span>`;
-  if (!al.length) return `<button class="alert ok" data-act="sheet" data-v="alerts">${fair} <span class="mut">no alerts</span></button>`;
-  const a = al[0];
-  return `<button class="alert lv${a.lv}" data-act="sheet" data-v="alerts">${a.lv >= 3 ? '⚠' : '•'} ${esc(a.text)}${al.length > 1 ? ` <span class="mut">(${al.length - 1} more)</span>` : ''} · ${fair}</button>`;
-}
-
 export function activity(X, { big = false, full = false } = {}) {
   const { P, now, c, order } = X;
   const rows = order.map(p => {
@@ -115,6 +114,37 @@ export function activity(X, { big = false, full = false } = {}) {
     return `<button class="arow ${X.A.sel === p ? 'sel' : ''}" data-act="${big ? 'noop' : 'tap'}" data-p="${p}"><span class="an">${esc(X.name(p))}</span>${strip(past, fut, c, now, { upto: now, futUpto: full ? c.G : Math.min(c.G, now + 600), big })}${big ? `<span class="proj">${mins(P.proj[p].total)}${P.proj[p].gk ? `<small>${mins(P.proj[p].gk)}g</small>` : ''}</span>` : badge(P.S.balance[p] ?? 0)}</button>`;
   }).join('');
   return `<div class="activity">${rows}</div>`;
+}
+
+// The whole game at a glance: both halves, how far in, goalie turns (🧤 ticks),
+// subs done (solid ticks), subs planned (hollow ticks) and goals (dots).
+export function gameBar(X) {
+  const { c, g, P, now } = X;
+  const ev = sortEv(g);
+  const lines = ev.filter(e => e.kind === 'line');
+  const halves = [];
+  for (let h = 0; h < c.halves; h++) {
+    const a = h * c.H, b = a + c.H, pct = t => (100 * (t - a) / c.H).toFixed(2) + '%';
+    const inH = t => t > a + 1 && t < b - 1;
+    let x = `<div class="gh"><i class="gfill" style="width:${pct(Math.min(b, Math.max(a, now)))}"></i>`;
+    for (let k = 1; k < c.gkSegs; k++) x += `<i class="gtk gk" style="left:${pct(a + k * c.segLen)}" title="goalie turn"></i>`;
+    lines.forEach((e, i) => { if (i && inH(e.t)) x += `<i class="gtk done" style="left:${pct(e.t)}"></i>`; });
+    if (g.status !== 'done') P.moves.forEach(m => { if (m.kind === 'sub' && inH(m.t) && m.t > now) x += `<i class="gtk plan" style="left:${pct(m.t)}"></i>`; });
+    ev.forEach(e => { if (e.kind === 'goal' && e.t >= a && e.t <= b) x += `<i class="ggl ${e.side}" style="left:${pct(e.t)}"></i>`; });
+    if (now > a && now < b) x += `<i class="gnow" style="left:${pct(now)}"></i>`;
+    // shift marks: each half split into 4 (6 min for a 24-min half), labelled with the time left
+    let marks = '';
+    for (let k = 1; k < 4; k++) marks += `<span style="left:${k * 25}%">${Math.round(c.H * (4 - k) / 4 / 60)}</span>`;
+    halves.push(x + `<i class="gmk">${marks}</i></div>`);
+  }
+  const nx = P.moves.find(m => m.t >= now - 5 && m.kind !== 'start');
+  const gkNext = P.moves.find(m => m.gk && m.gk.to && m.kind !== 'start' && m.t > now + 5);
+  const info = g.status === 'done' ? '' : [
+    nx ? (nx.t <= now + 5 ? '<b>change due</b>' : `next change <b data-until="${nx.t}">in ${mmss(nx.t - now)}</b>`) : '',
+    gkNext ? `🧤 swap ${gkNext.kind === 'half' ? 'at halftime' : '~' + clockLabel(gkNext.t, c)}` : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="gbar">${halves.join('<span class="ght">HT</span>')}</div>
+    <div class="ginfo"><span class="mut small">${info}</span><button class="mini" data-act="sheet" data-v="more">More ⋯</button></div>`;
 }
 
 export function live(X) {
@@ -135,11 +165,17 @@ export function live(X) {
       <div class="chips">${n.map(p => `<button class="chip ${(g.avail || []).includes(p.id) ? 'on' : ''}" data-act="here" data-p="${p.id}">${esc(p.name)}</button>`).join('')}</div>
       <div class="mut small">Goalies: ${P.gp.plan.map((p, i) => `${i % c.gkSegs === 0 ? (i ? ' · 2H ' : '1H ') : '/ '}${p ? esc(X.name(p)) : '?'}${P.gp.auto[i] ? '' : '📌'}`).join(' ')} <button class="link" data-act="tab" data-v="timeline">plan goalies</button></div></section>`;
   }
+  const sc = scoreOf(g);
+  const crit = X.al.filter(x => x.lv >= 3 && !x.p);
   h += `<section class="card clock">
-    <div class="row sp"><div class="half">${(ck.half || 1)}H</div><button class="bigclock" data-act="sheet" data-v="setclock" id="clk">${mmss(rem)}</button>${clockBtn}</div>
-    <div class="row sp adj"><button data-act="adj" data-v="-60">−1m</button><button data-act="adj" data-v="-10">−10s</button><button data-act="adj" data-v="10">+10s</button><button data-act="adj" data-v="60">+1m</button></div>
-    <div class="row sp score"><button class="sbtn" data-act="goal" data-v="us">+ Us</button><div class="sc" data-act="tab" data-v="report"><b>${P.R.score.us}</b> – <b>${P.R.score.them}</b></div><button class="sbtn them" data-act="goal" data-v="them">+ Them</button></div>
-    ${alertLine(X)}
+    <div class="ctop">
+      <button class="clk" data-act="sheet" data-v="more" aria-label="Clock and more"><small>${g.status === 'done' ? 'Final' : (ck.half || 1) + 'H'}</small><span id="clk">${mmss(rem)}</span></button>
+      ${g.status !== 'done' && rem > 0 ? `<button class="cbtn ${running ? '' : 'pri'}" data-act="clock" aria-label="${running ? 'Pause' : 'Start'}">${running ? '⏸' : '▶'}</button>` : ''}
+      <div class="scg"><button class="sbtn" data-act="goal" data-v="us">+Us</button><button class="sc" data-act="sheet" data-v="score" aria-label="Edit score"><b>${sc.us}</b>–<b>${sc.them}</b></button><button class="sbtn them" data-act="goal" data-v="them">+Them</button></div>
+    </div>
+    ${g.status !== 'done' && rem <= 0 ? `<button class="pri big" data-act="${(ck.half || 1) < c.halves ? 'half2' : 'finish'}">${(ck.half || 1) < c.halves ? 'Start 2nd half' : 'Finish game'}</button>` : ''}
+    ${gameBar(X)}
+    ${crit.map(a => `<div class="alert lv3">⚠ ${esc(a.text)}</div>`).join('')}
   </section>`;
   if (L) {
     const onc = new Set(onCourtOf(L));

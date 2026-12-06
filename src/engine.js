@@ -37,6 +37,12 @@ export function cfg(team) {
 }
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// The score is every goal logged for the game, wherever the clock happens to be.
+export const scoreOf = g => {
+  const s = { us: 0, them: 0 };
+  for (const e of (g && g.events) || []) if (e.kind === 'goal' && s[e.side] != null) s[e.side]++;
+  return s;
+};
 export const sortEv = g => [...((g && g.events) || [])].sort((a, b) => a.t - b.t || (a.n || 0) - (b.n || 0));
 export const onCourtOf = L => L ? [L.gk, ...L.slots].filter(Boolean) : [];
 
@@ -88,9 +94,9 @@ export function replay(team, game, upto) {
       if (s !== x.state) {
         if (x.state === 'field' || x.state === 'gk') x.lastOff = t;
         if (s === 'field' && x.state !== 'field') x.stints++;
-        // moving between goal and field is not a rest, keep the "on" clock running
-        const onBefore = x.state === 'field' || x.state === 'gk', onNow = s === 'field' || s === 'gk';
-        if (!(onBefore && onNow)) x.since = t;
+        // the clock restarts on every change: goal time is not tiring, so a goalie
+        // moving out to the court starts fresh legs
+        x.since = t;
         x.state = s;
       }
     }
@@ -148,17 +154,19 @@ export function shares(team, game, R, carry, weighted = true, final = false) {
   // even split of real court minutes among the kids here (late arrivals prorated),
   // and the minimum as a share of it
   const sa = ids.reduce((a, p) => a + projAvail[p], 0) || 1;
-  const even = {}, floor = {};
+  const even = {}, floor = {}, evenCredit = {};
   ids.forEach(p => {
     even[p] = Math.min(projAvail[p], c.onCourt * G * projAvail[p] / sa);
     floor[p] = c.floorPct * even[p];
+    // even share in credit (goal minutes count gkWeight), with no hidden weighting
+    evenCredit[p] = Math.min(projAvail[p], cap * projAvail[p] / sa);
   });
   const accrued = {}, balance = {};
   ids.forEach(p => {
     accrued[p] = projAvail[p] ? target[p] * R.st[p].availSec / projAvail[p] : 0;
     balance[p] = credit(R.st[p], c) - accrued[p];
   });
-  return { ids, target, accrued, balance, projAvail, cap, even, floor };
+  return { ids, target, accrued, balance, projAvail, cap, even, floor, evenCredit };
 }
 
 // ---------- Season ----------
@@ -266,7 +274,7 @@ export function project(team, game, now, games = []) {
       if (s !== x.state) {
         const onB = x.state === 'field' || x.state === 'gk', onN = s === 'field' || s === 'gk';
         if (onB && !onN) x.lastOff = t;
-        if (!(onB && onN)) x.since = t;
+        x.since = t; // goal is not tiring: out of goal starts a fresh stint
         x.state = s;
       }
     }
@@ -282,7 +290,8 @@ export function project(team, game, now, games = []) {
   };
   const hsOf = tc => Math.min(c.halves - 1, Math.floor(tc / H)) * H;
   const sinceEff = (p, tc) => Math.max(sim[p].since, hsOf(tc));
-  const closing = tc => (hsOf(tc) + H) - tc <= c.closingMin * 60;
+  // the last change of a half picks who finishes it, even when it falls a bit before the closing window
+  const closing = tc => (hsOf(tc) + H) - tc <= Math.max(c.closingMin * 60, c.rhythmMin * 60 + 45);
   const inS = (p, tc, kind) => {
     const sit = kind === 'start' ? 0 : (tc - sinceEff(p, tc)) / 60;
     let s = def(p, tc) + Math.min(2.5, 0.35 * sit) + (rot(p) - 2) * 0.25 + floorBoost(p, tc);
@@ -531,7 +540,7 @@ export function report(team, game, now) {
     };
   });
   rows.forEach(r => { r.vsEven = r.credit - (even.projAvail[r.p] ? even.target[r.p] * r.availSec / even.projAvail[r.p] : 0); });
-  return { R, rows, c, score: R.score, goals: R.goals };
+  return { R, rows, c, score: scoreOf(game), goals: sortEv(game).filter(e => e.kind === 'goal') };
 }
 const lastEventT = g => sortEv(g).reduce((a, e) => Math.max(a, e.t), 0);
 
@@ -579,7 +588,9 @@ export function health(P, now) {
     const played = (x.field + x.gk) / 60;
     // even share so far, in real minutes, for the time this kid has been here
     const fairNow = S.projAvail[p] ? (S.even[p] || 0) * x.availSec / S.projAvail[p] / 60 : 0;
-    const diff = played - fairNow;
+    // behind/ahead is judged on credit, so goalies (whose minutes count less) earn extra court time
+    const fairCredit = S.projAvail[p] ? (S.evenCredit[p] || 0) * x.availSec / S.projAvail[p] / 60 : 0;
+    const diff = (x.field + c.gkWeight * x.gk) / 60 - fairCredit;
     const endMin = P.proj[p].total / 60, floorMin = (S.floor[p] || 0) / 60;
     const restMin = x.lastOff != null && x.lastOff >= hs ? (now - x.lastOff) / 60 : null;
     let lv = 0, tag = 'OK';

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { replay, project, shares, cfg, report, shareText, alerts, carryForward, goaliePlan, health } from '../src/engine.js';
+import { replay, project, shares, cfg, report, shareText, alerts, carryForward, goaliePlan, health, scoreOf } from '../src/engine.js';
 import { fromOldArtifact } from '../src/migrate.js';
 
 const mkTeam = (n = 7, extra = {}) => ({
@@ -308,4 +308,27 @@ test('health flags tired, waiting and behind', () => {
   assert.equal(h.p1.lv, 3); assert.match(h.p1.tag, /Tired/);
   assert.equal(h.p5.lv, 3); // sat 10 min and behind
   assert.ok(h.p5.diff < -5);
+});
+
+test('score counts every logged goal, even ones past where the clock sits', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  g.events.push({ id: 'a', n: 90, t: 100, kind: 'goal', side: 'them' });
+  g.events.push({ id: 'b', n: 91, t: 2000, kind: 'goal', side: 'them' });
+  g.events.push({ id: 'c', n: 92, t: 300, kind: 'goal', side: 'us' });
+  g.clock = { half: 1, e: 400, s: null };
+  assert.deepEqual(scoreOf(g), { us: 1, them: 2 });
+  assert.deepEqual(report(team, g, 400).score, { us: 1, them: 2 });
+});
+
+test('a goalie moving out to the court starts with fresh legs', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  addLine(g, 8 * 60, 'p1', ['p0', 'p2', 'p3', 'p4']); // goalie p0 swaps to the court
+  const t = 9 * 60, P = project(team, g, t);
+  const h = Object.fromEntries(health(P, t).map(r => [r.p, r]));
+  assert.ok(h.p0.cur < 1.1, 'stint should count from leaving goal, got ' + h.p0.cur.toFixed(1));
+  assert.equal(h.p0.lv < 2, true, 'ex-goalie should not be flagged tired: ' + h.p0.tag);
+  // 9 min with 8 in goal is credit 1 + 0.6*8 = 5.8 vs field kids 9: the goalie is not "ahead"
+  assert.ok(h.p0.diff < h.p2.diff);
 });

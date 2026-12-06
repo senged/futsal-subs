@@ -8,7 +8,7 @@ export function reportView(X) {
   const sn = slotNames(c.onCourt);
   let h = `<section class="card"><div class="row sp"><h2>${esc(g.name)}</h2><span class="mut">${esc(g.date || '')} · ${g.status}</span></div>
     <details><summary class="small">Edit name / date</summary><div class="row"><input data-ch="gmeta" data-k="name" value="${esc(g.name)}" aria-label="Game name" autocomplete="off"><input type="date" data-ch="gmeta" data-k="date" value="${esc(g.date || '')}" aria-label="Date"></div></details>
-    <div class="final"><b>${r.score.us}</b> – <b>${r.score.them}</b></div>
+    <button class="final" data-act="sheet" data-v="score" aria-label="Edit score"><b>${r.score.us}</b> – <b>${r.score.them}</b><small class="mut">edit</small></button>
     <div class="row">${g.status === 'done' ? '<button data-act="reopen">Reopen game</button>' : '<button data-act="finish">Finish game</button>'}<button class="pri" data-act="share">Share summary</button><button data-act="backup">Save backup</button></div></section>`;
   // goals
   h += `<section class="card"><h2>Goals</h2>${r.goals.length ? r.goals.map(e => `<button class="mrow" data-act="sheet" data-v="scorer" data-id="${e.id}"><b>${clockLabel(e.t, c)}</b> ${e.side === 'us' ? `⚽ Us — ${e.scorer ? esc(n(e.scorer)) : '<span class="warnc">? tap to add scorer</span>'}${e.assist ? ` <span class="mut">(assist ${esc(n(e.assist))})</span>` : ''}` : '<span class="mut">Them</span>'}</button>`).join('') : '<span class="mut">No goals logged.</span>'}
