@@ -1,5 +1,5 @@
 import { esc, mmss, clockLabel, leftLabel, badge, strip, mins } from './common.js';
-import { slotNames, onCourtOf, spread, health, scoreOf, sortEv } from '../engine.js';
+import { slotNames, onCourtOf, spread, health, scoreOf, sortEv, lanes, queue } from '../engine.js';
 
 // 📌 only for swaps the coach picked, not for the rest of a change being done one kid at a time
 const isPinned = (g, s) => (g.pins || []).some(p => p.out === s.out && p.in === s.in && !p.rest);
@@ -79,27 +79,126 @@ export function trendBar(r, scale) {
   return `<span class="hc tb ${r.where === 'away' ? '' : tone(r.gameLv)}"><i class="tf" style="width:${pc(r.fieldM)}"></i><i class="tg" style="left:${pc(r.fieldM)};width:${pc(r.gkM)}"></i><i class="tp" style="left:${pc(r.played)};width:${pc(r.planMin)}"></i><i class="hlim" style="left:${pc(r.evenMin)}"></i></span>`;
 }
 export const trendLabel = (r, live) => `<span class="tl">${live && r.where !== 'away' ? `${Math.round(r.played)}<span class="mut">→</span>${Math.round(endOf(r))}` : Math.round(r.played)}</span>`;
+// ---------- Health views (trial: pick one with the chips) ----------
+export const HVIEWS = [['lanes', 'Lanes'], ['strips', 'Strips'], ['queue', 'Queue'], ['bars', 'Bars']];
+const sgn = v => { const m = Math.round(v); return m > 0 ? '+' + m : m < 0 ? '−' + -m : '0'; };
+const zone = v => Math.round(v) <= -5 || Math.round(v) >= 6 ? 'bad' : Math.round(v) <= -3 || Math.round(v) >= 4 ? 'warn' : 'ok';
+
+// A. Lanes: balance vs fair over the whole game. Midline = fair, shaded band = normal rotation
+// swing (±3). Solid = happened, dashed = the plan for the rest, so the dashed end is the finish.
+export function laneSvg(l, c, now, Y, k) {
+  const W = 300, Hh = 34, mid = Hh / 2;
+  const x = t => (W * t / c.G).toFixed(1);
+  const y = b => (mid - (Math.max(-Y, Math.min(Y, b)) / Y) * (mid - 2)).toFixed(1);
+  const pts = a => a.map(([t, b]) => `${x(t)},${y(b)}`).join(' ');
+  const band = (v, cls) => `<rect class="${cls}" x="0" y="${y(v)}" width="${W}" height="${(y(-v) - y(v)).toFixed(1)}"/>`;
+  const id = 'ln' + k;
+  // clip regions outside ±3 (amber) and ±5 (red) so the line only takes a colour when it leaves the band
+  const clip = (v, nm) => `<clipPath id="${id}${nm}"><rect x="0" y="0" width="${W}" height="${y(v)}"/><rect x="0" y="${y(-v)}" width="${W}" height="${Hh}"/></clipPath>`;
+  const line = (a, cls, extra = '') => a.length > 1 ? `<polyline class="${cls}" points="${pts(a)}" ${extra} vector-effect="non-scaling-stroke"/>` : '';
+  const both = (a, dash) => line(a, 'lnz' + dash) + line(a, 'lnw' + dash, `clip-path="url(#${id}w)"`) + line(a, 'lnb' + dash, `clip-path="url(#${id}b)"`);
+  const last = l.fut[l.fut.length - 1];
+  return `<svg class="lane" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" aria-hidden="true"><defs>${clip(3, 'w')}${clip(5, 'b')}</defs>
+    ${band(3, 'lband')}${l.gk.map(g => `<rect class="lgk${g.fut ? ' fut' : ''}" x="${x(g.a)}" y="0" width="${(x(g.b) - x(g.a)).toFixed(1)}" height="${Hh}"/>`).join('')}<line class="lzero" x1="0" x2="${W}" y1="${mid}" y2="${mid}" vector-effect="non-scaling-stroke"/>
+    <line class="lht" x1="${x(c.H)}" x2="${x(c.H)}" y1="0" y2="${Hh}" vector-effect="non-scaling-stroke"/>
+    ${both(l.past, '')}${both(l.fut, ' dash')}
+    ${now > 0 && now < c.G ? `<line class="lnow" x1="${x(now)}" x2="${x(now)}" y1="0" y2="${Hh}" vector-effect="non-scaling-stroke"/>` : ''}
+    <circle class="lend ${zone(last[1])}" cx="${x(last[0])}" cy="${y(last[1])}" r="2.6"/></svg>`;
+}
+const laneLabel = (l, live) => `<span class="ll"><b class="${zone(l.now)}c">${sgn(l.now)}</b>${live ? `<small class="${zone(l.end)}c">end ${Math.abs(Math.round(l.end)) <= 1 ? '✓' : sgn(l.end)}</small>` : ''}</span>`;
+const laneNote = (r, l) => {
+  if (r.where === 'away') return r.tag;
+  if (r.lv < 2) return '';
+  const e = Math.round(l.end);
+  const plan = e <= -3 ? ` · plan still leaves ${-e} short → get them in` : Math.round(r.diff) <= -3 ? ' · plan catches up' : '';
+  return r.tag.replace(/ · sat \d+ of \d+/, '') + plan;
+};
+const laneY = Ls => Math.min(12, Math.max(6, ...Object.values(Ls).flatMap(l => [...l.past, ...l.fut].map(q => Math.abs(q[1])))));
+function lanesView(X, rows, live) {
+  const Ls = lanes(X.P, X.now), Y = laneY(Ls);
+  return rows.map((r, k) => { const l = Ls[r.p]; const note = laneNote(r, l); return `<button class="hrow ln lv${r.lv} ${r.where === 'away' ? 'out' : ''} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+    <span class="hn">${r.where === 'gk' ? '🧤 ' : ''}${esc(X.name(r.p))}</span>${laneSvg(l, X.c, X.now, Y, k)}${laneLabel(l, live)}
+    ${note ? `<span class="hnote">${esc(note)}</span>` : ''}</button>`; }).join('');
+}
+
+// B. Strips: the whole-game timeline, three flat colours, and only what's decided ahead:
+// planned goalie turns and this kid's next planned change.
+export function flatStrip(X, p) {
+  const { P, c, now } = X, pc = t => (100 * t / c.G).toFixed(2) + '%';
+  const col = { field: 'var(--f1)', gk: 'var(--gk)', bench: 'var(--bn)' };
+  let h = '';
+  for (const s of P.R.st[p].segs) { const b = Math.min(s.b, now); if (b > s.a && col[s.s]) h += `<i style="left:${pc(s.a)};width:${pc(b - s.a)};background:${col[s.s]}"></i>`; }
+  if (P.R.avail[p] && X.g.status !== 'done') {
+    for (const s of P.future[p] || []) if (s.s === 'gk') h += `<i class="sgk" style="left:${pc(s.a)};width:${pc(s.b - s.a)}"></i>`;
+    const m = P.moves.find(m => m.kind !== 'start' && (m.swaps.some(s => s.in === p || s.out === p) || (m.gk && (m.gk.to === p || m.gk.from === p))));
+    if (m) {
+      const isIn = m.swaps.some(s => s.in === p) || (m.gk && m.gk.to === p);
+      h += `<b class="snext ${isIn ? 'in' : 'out'}" style="left:${pc(Math.max(m.t, now))}">${isIn ? '▲' : '▼'}</b>`;
+    }
+  }
+  if (now > 0 && now < c.G) h += `<i class="snow" style="left:${pc(now)}"></i>`;
+  return `<span class="fstrip">${h}<i class="sht" style="left:50%"></i></span>`;
+}
+const stripLabel = r => `<span class="ll"><b>${Math.round(r.played)}m</b><small class="${zone(r.diff)}c">${sgn(r.diff)} vs fair</small></span>`;
+function stripsView(X, rows) {
+  return rows.map(r => `<button class="hrow ln lv${r.lv} ${r.where === 'away' ? 'out' : ''} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+    <span class="hn">${r.where === 'gk' ? '🧤 ' : ''}${esc(X.name(r.p))}</span>${flatStrip(X, r.p)}${stripLabel(r)}
+    ${r.lv >= 2 || r.where === 'away' ? `<span class="hnote">${esc(r.tag)}</span>` : ''}</button>`).join('');
+}
+
+// C. Queue: who most needs to go in, and who most needs to come off, with why.
+function queueView(X) {
+  const Q = queue(X.P, X.HL), { c } = X;
+  const item = (r, side) => `<button class="qrow ${r.next ? 'next' : ''} lv${r.lv} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+    <span class="qn">${r.next ? (side === 'in' ? '▲ ' : '▼ ') : ''}${esc(X.name(r.p))}</span>
+    <span class="qs"><span class="${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${side === 'in' ? 'sat' : 'on'} ${mmss(r.cur * 60)}</span> · <b class="${zone(r.diff)}c">${sgn(r.diff)}</b> · ${esc(r.why)}</span></button>`;
+  const m = Q.move, nextGk = X.P.moves.find(x => x.gk && x.gk.to && x.kind !== 'start' && x.t > X.now + 5);
+  const gk = Q.gk ? `<div class="small mut">🧤 ${esc(X.name(Q.gk.p))} in goal ${mmss(Q.gk.cur * 60)}${nextGk ? ` · next 🧤 ${esc(X.name(nextGk.gk.to))} ${nextGk.kind === 'half' ? 'at halftime' : '~' + leftLabel(nextGk.t, c)}` : ''}</div>` : '';
+  const away = Object.values(X.HL).filter(r => r.where === 'away');
+  return `<div class="queue"><div><h3>Next in</h3>${Q.bench.map(r => item(r, 'in')).join('') || '<div class="mut small">Nobody on the bench</div>'}</div>
+    <div><h3>Next off</h3>${Q.court.map(r => item(r, 'out')).join('')}</div></div>${gk}
+    ${away.length ? `<div class="small mut">Out: ${away.map(r => esc(X.name(r.p))).join(', ')}</div>` : ''}
+    ${m && m.kind === 'sub' ? '<div class="small mut">▲▼ = in the next suggested change. ±N = minutes vs fair so far.</div>' : ''}`;
+}
+
+// D. Bars: whole-game bar per kid (previous version, kept to compare).
+function barsView(X, rows, live) {
+  const scale = trendScale(rows);
+  return rows.map(r => `<button class="hrow lv${r.lv} ${r.where === 'away' ? 'out' : ''} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+      <span class="hn">${r.where === 'gk' ? '🧤 ' : ''}${esc(X.name(r.p))}</span>${trendBar(r, scale)}${trendLabel(r, live)}
+      ${r.lv >= 2 || r.where === 'away' ? `<span class="hnote">${esc(r.tag)}</span>` : ''}</button>`).join('');
+}
+
+const HELP = {
+  lanes: c => `Each lane is the whole game, left to right. The middle line is fair. Above it = ahead of an even share, below = behind.<br>
+    The shaded band is normal rotation swing (±3 min): dips inside it are fine. The line turns amber/red only when it leaves the band.<br>
+    Solid = what happened, dashed = what the plan does with the rest, so <b>where the dashed line ends is how they finish</b>. Yellow wash = in goal (faded = planned turn). Goal minutes count ${Math.round(c.gkWeight * 100)}%.<br>
+    Numbers: now vs fair · <b>end</b> = where the plan leaves them.`,
+  strips: () => `Whole game, left to right: on court (green), in goal (yellow), sitting (grey). Ahead of now only what's decided: planned goal turns (outlined) and the kid's next planned change (▲ in, ▼ off).<br>
+    Numbers: minutes played · ahead/behind an even share so far.`,
+  queue: () => `Bench kids ranked by who most needs to go in; court kids by who most needs a rest. ▲▼ marks kids already in the next suggested change. ±N = minutes vs fair so far (goal counts less).`,
+  bars: c => `Minutes for the whole game: on court so far (green), in goal (yellow), and what the plan still gives them (faded). Numbers are minutes now → by the end.<br>
+    The line is an even share of court time. Goal minutes count ${Math.round(c.gkWeight * 100)}%, so goalies end a little past it on purpose.`,
+};
+
 function healthCard(X) {
-  const { P, now, g, c } = X;
+  const { P, g, c } = X;
   const rows = Object.values(X.HL);
   if (!rows.length || !P.R.L) return '';
   // problems first, then whoever the plan leaves furthest under an even share
   rows.sort((a, b) => (a.where === 'away') - (b.where === 'away') || b.lv - a.lv || (endOf(a) - a.evenMin) - (endOf(b) - b.evenMin));
   const live = g.status !== 'done';
-  const scale = trendScale(rows);
+  const v = HVIEWS.some(h => h[0] === X.A.hview) ? X.A.hview : 'lanes';
   const issues = rows.filter(r => r.lv >= 2).length;
   const sp = spread(P);
   const fair = sp <= 3 ? '<span class="okc">plan ends fair ✓</span>' : `<span class="${sp <= 5 ? 'warnc' : 'badc'}">plan ends ${Math.round(sp)}m apart</span>`;
   const head = issues ? `<span class="badc">${issues} need${issues > 1 ? '' : 's'} a look</span>` : '<span class="okc">everyone OK</span>';
+  const body = v === 'queue' ? queueView(X) : `<div class="health">${v === 'lanes' ? lanesView(X, rows, live) : v === 'strips' ? stripsView(X, rows) : barsView(X, rows, live)}</div>`;
   return `<section class="card"><div class="row sp"><h2>Health</h2><span class="small">${live ? head + ' · ' : ''}${fair}</span></div>
-    <div class="health">
-    ${rows.map(r => `<button class="hrow lv${r.lv} ${r.where === 'away' ? 'out' : ''} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
-      <span class="hn">${r.where === 'gk' ? '🧤 ' : ''}${esc(X.name(r.p))}</span>${trendBar(r, scale)}${trendLabel(r, live)}
-      ${r.lv >= 2 || r.where === 'away' ? `<span class="hnote">${esc(r.tag)}</span>` : ''}</button>`).join('')}</div>
-    <details class="hk"><summary class="small">How to read this</summary><div class="small mut">
-      Minutes for the whole game: on court so far (green), in goal (yellow), and what the plan still gives them (faded). Numbers are minutes now → by the end.<br>
-      The line is an even share of court time. Goal minutes count ${Math.round(c.gkWeight * 100)}%, so goalies end a little past it on purpose.<br>
-      Kids marked out stay at the bottom. A note shows only when someone needs a look; the suggestions above already work on it.</div></details></section>`;
+    <div class="hviews">${HVIEWS.map(([k, l]) => `<button class="mini ${k === v ? 'on' : ''}" data-act="hview" data-v="${k}">${l}</button>`).join('')}</div>
+    ${body}
+    <details class="hk"><summary class="small">How to read this</summary><div class="small mut">${HELP[v](c)}<br>
+      Kids marked out stay at the bottom. A note shows only when someone needs a look.</div></details></section>`;
 }
 
 function tile(p, X, where, slotName) {
@@ -231,6 +330,10 @@ export function actionBar(X) {
   if (away) return `<div class="abar"><span>${n} is out</span><button class="pri" data-act="back">Back in</button><button data-act="desel">Cancel</button></div>`;
   const hint = isGk ? 'Tap a bench or court player to put in goal' : onc ? 'Tap a bench player to sub in, or a court player to swap spots' : 'Tap a court player to swap with';
   const r = X.HL[p];
-  const facts = r ? `<div class="afacts">${nowCell(r, X.c)}<span class="atr">${trendBar(r, trendScale(Object.values(X.HL)))}${trendLabel(r, X.g.status !== 'done')}</span><span class="small ${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${r.lv >= 1 ? esc(r.tag) : `${Math.round(r.half)}m this half`}</span></div>` : '';
+  const v = X.A.hview || 'lanes';
+  let trend = r ? `${trendBar(r, trendScale(Object.values(X.HL)))}${trendLabel(r, X.g.status !== 'done')}` : '';
+  if (r && v === 'lanes') { const Ls = lanes(X.P, X.now); trend = laneSvg(Ls[p], X.c, X.now, laneY(Ls), 'a') + laneLabel(Ls[p], X.g.status !== 'done'); }
+  else if (r && v === 'strips') trend = flatStrip(X, p) + stripLabel(r);
+  const facts = r ? `<div class="afacts">${nowCell(r, X.c)}<span class="atr ${v === 'lanes' || v === 'strips' ? 'ln' : ''}">${trend}</span><span class="small ${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${r.lv >= 1 ? esc(r.tag) : `${Math.round(r.half)}m this half`}</span></div>` : '';
   return `<div class="abar"><div class="hint"><b>${n}</b> · ${hint}</div>${facts}<div class="row">${!isGk && L ? '<button data-act="togoal">🧤 To goal</button>' : ''}<button data-act="out">Out (hurt / left)</button><button data-act="desel">Cancel</button></div></div>`;
 }

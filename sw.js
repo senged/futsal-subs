@@ -1,9 +1,9 @@
 // Offline cache. Bump VERSION on every deploy so phones pick up the new files.
-const VERSION = '2026.12.05-14';
+const VERSION = '2026.12.06-1';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'src/app.js', 'src/engine.js', 'src/store.js', 'src/migrate.js',
-  'src/ui/common.js', 'src/ui/live.js', 'src/ui/timeline.js', 'src/ui/report.js', 'src/ui/team.js', 'src/ui/sheets.js',
+  'src/ui/common.js', 'src/ui/live.js', 'src/ui/sim.js', 'src/ui/timeline.js', 'src/ui/report.js', 'src/ui/team.js', 'src/ui/sheets.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 self.addEventListener('install', e => {

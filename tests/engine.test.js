@@ -358,3 +358,34 @@ test('health gives a whole-game trend: played now, what the plan adds, even shar
   // 6 kids here for most of the game share 5 spots: even share is a bit under 40 of 48 min
   assert.ok(h.p5.evenMin > 30 && h.p5.evenMin < 48, 'even ' + h.p5.evenMin.toFixed(1));
 });
+
+test('lanes: balance now matches health, dashed end matches the projection', async () => {
+  const { lanes } = await import('../src/engine.js');
+  const team = mkTeam(7), g = mkGame(team);
+  autoplay(team, g, { every: 15 });
+  // replay only the first 20 minutes, then compare
+  const now = 1200;
+  g.events = g.events.filter(e => e.t <= now);
+  const P = project(team, g, now), HL = health(P, now), Ls = lanes(P, now);
+  let sumEnd = 0;
+  for (const r of HL) {
+    assert.ok(Math.abs(Ls[r.p].now - r.diff) < 1e-6, `now ${r.p}`);
+    const want = (P.proj[r.p].credit - P.S.evenCredit[r.p]) / 60;
+    assert.ok(Math.abs(Ls[r.p].end - want) < 1e-6, `end ${r.p}`);
+    sumEnd += Ls[r.p].end;
+  }
+  assert.ok(Math.abs(sumEnd) < 0.5, 'balances sum to ~0 with everyone here: ' + sumEnd);
+});
+
+test('queue ranks bench and court and marks the next change', async () => {
+  const { queue } = await import('../src/engine.js');
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  const now = 400, P = project(team, g, now);
+  const HL = Object.fromEntries(health(P, now).map(r => [r.p, r]));
+  const Q = queue(P, HL);
+  assert.deepEqual(Q.bench.map(r => r.p).sort(), ['p5', 'p6']);
+  assert.equal(Q.court.length, 4);
+  assert.equal(Q.gk.p, 'p0');
+  assert.ok(Q.bench.some(r => r.next), 'a bench kid is in the next change');
+});

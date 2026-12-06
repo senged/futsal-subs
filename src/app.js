@@ -7,14 +7,21 @@ import { timeline } from './ui/timeline.js';
 import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
+import { simBar } from './ui/sim.js';
 
-const VERSION = '2026.12.05-14';
+const VERSION = '2026.12.06-1';
 const qs = new URLSearchParams(location.search);
-const SPEED = Math.max(1, +qs.get('speed') || 1);
+// ?sim=1: a practice game in memory only. Nothing is saved: the real team and games are untouched.
+const SIM = qs.has('sim');
+const noop = () => {};
+const DB = SIM ? { ...store, saveGame: noop, saveTeam: noop, deleteGame: noop } : store;
+const LS = SIM ? { getItem: k => localStorage.getItem(k), setItem: noop, removeItem: noop } : localStorage;
+const prefGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const prefSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
 const A = {
-  team: { players: [], settings: {} }, games: [], gid: localStorage.getItem('fs.gid'), tab: 'live',
-  sel: null, sheet: null, toast: null, undo: [], confirm: null, storageKind: '', version: VERSION,
+  team: { players: [], settings: {} }, games: [], gid: SIM ? null : localStorage.getItem('fs.gid'), tab: 'live',
+  sel: null, sheet: null, speed: Math.max(1, +qs.get('speed') || 1), hview: prefGet('fs.hview') || 'lanes', sim: SIM ? { coach: 'plan', run: null } : null, toast: null, undo: [], confirm: null, storageKind: '', version: VERSION,
   importMsg: '', noteOpen: null, lastTouch: 0, updateReady: false, ready: false,
 };
 const $ = s => document.querySelector(s);
@@ -32,7 +39,7 @@ function game() {
 }
 function elapsed(g) {
   const c = cfg(), ck = g.clock || { half: 1, e: 0, s: null };
-  const v = ck.e + (ck.s ? (Date.now() - ck.s) / 1000 * SPEED : 0);
+  const v = ck.e + (ck.s ? (Date.now() - ck.s) / 1000 * A.speed : 0);
   return Math.min(v, (ck.half || 1) * c.H);
 }
 
@@ -53,7 +60,7 @@ function ctx() {
 }
 
 // ---------- saving / mutation ----------
-function saveG(g) { store.saveGame(g, A.games); }
+function saveG(g) { DB.saveGame(g, A.games); }
 // Undo history is kept per game in localStorage so it survives the app being closed.
 const undoKey = id => 'fs.undo.' + id;
 function loadUndo() {
@@ -63,11 +70,11 @@ function loadUndo() {
 function saveUndo() {
   const g = game(); if (!g) return;
   for (let tries = 0; tries < 4; tries++) {
-    try { localStorage.setItem(undoKey(g.id), JSON.stringify(A.undo)); return; }
+    try { LS.setItem(undoKey(g.id), JSON.stringify(A.undo)); return; }
     catch { A.undo.splice(0, Math.ceil(A.undo.length / 2)); } // storage full: keep the newest steps
   }
 }
-function saveT() { store.saveTeam(A.team); }
+function saveT() { DB.saveTeam(A.team); }
 function mut(fn, { noUndo = false } = {}) {
   const g = game();
   if (!g) return;
@@ -448,7 +455,7 @@ const actions = {
     mut(g => { g.events = g.events.filter(e => e.id !== d.id); });
   },
   // games
-  open: d => { A.gid = d.id; localStorage.setItem('fs.gid', d.id); loadUndo(); A.tab = 'live'; },
+  open: d => { A.gid = d.id; LS.setItem('fs.gid', d.id); loadUndo(); A.tab = 'live'; },
   newgame: () => {
     const opp = $('#opp')?.value.trim(), date = $('#gdate')?.value || new Date().toISOString().slice(0, 10);
     const seq = Math.max(0, ...A.games.map(x => x.seq || 0)) + 1;
@@ -458,20 +465,20 @@ const actions = {
       clock: { half: 1, e: 0, s: null },
     };
     A.games.push(g); saveG(g);
-    A.gid = g.id; localStorage.setItem('fs.gid', g.id); A.undo = []; saveUndo(); A.tab = 'live';
+    A.gid = g.id; LS.setItem('fs.gid', g.id); A.undo = []; saveUndo(); A.tab = 'live';
   },
   delgame: d => {
     if (A.confirm !== d.id) { A.confirm = d.id; return; }
     A.confirm = null;
     // soft delete: kept in "Recently deleted" for 30 days
     const g = A.games.find(x => x.id === d.id); if (!g) return;
-    g.deletedAt = Date.now(); store.saveGame(g, A.games);
+    g.deletedAt = Date.now(); DB.saveGame(g, A.games);
     if (A.gid === d.id) { A.gid = null; loadUndo(); }
     toast(`Deleted ${g.name} · restore it from Recently deleted`);
   },
   restoregame: d => {
     const g = A.games.find(x => x.id === d.id); if (!g) return;
-    delete g.deletedAt; store.saveGame(g, A.games);
+    delete g.deletedAt; DB.saveGame(g, A.games);
     toast(`Restored ${g.name}`);
   },
   share: async () => {
@@ -486,7 +493,7 @@ const actions = {
     const fname = `futsal-backup-${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}-${p2(d0.getHours())}${p2(d0.getMinutes())}.json`;
     const file = new File([data], fname, { type: 'application/json' });
     A.sheet = null;
-    const done = () => { localStorage.setItem('fs.lastBackup', String(Date.now())); };
+    const done = () => { LS.setItem('fs.lastBackup', String(Date.now())); };
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); done(); return; }
     } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -525,12 +532,42 @@ const actions = {
     const changed = store.mergePlayers(A.team, A.games, d.from, d.into);
     saveT(); changed.forEach(g => saveG(g));
     // undo stacks hold old ids; drop the ones for changed games
-    changed.forEach(g => localStorage.removeItem(undoKey(g.id)));
+    changed.forEach(g => LS.removeItem(undoKey(g.id)));
     if (changed.some(g => g.id === A.gid)) A.undo = [];
     A.mergeSel = null;
     toast(`Merged ${from} into ${into}` + (changed.length ? ` · ${changed.length} game(s) updated` : ''));
   },
   unarchive: d => { const p = A.team.players.find(q => q.id === d.p); p.active = true; saveT(); },
+  hview: d => { A.hview = d.v; prefSet('fs.hview', d.v); },
+  // ---------- simulator ----------
+  simspeed: d => {
+    const g = game();
+    if (g?.clock?.s) g.clock = { ...g.clock, e: elapsed(g), s: Date.now() };
+    A.speed = +d.v;
+  },
+  simcoach: d => { A.sim.coach = d.v; },
+  simnew: () => { A.sim.run = null; A.speed = 1; A.games = []; actions.newgame(); },
+  // jump the clock to the next suggested change and stop there, so you can decide
+  simjump: (d, X) => {
+    A.sim.run = null;
+    const g = X.g; if (!g || g.status === 'done') return;
+    if (simHalfEnd(g)) return;
+    if (!X.P.R.L) { actions.clock(d, X); }
+    const P = ctx().P, m = P.moves.find(x => x.kind !== 'start');
+    const now = elapsed(g);
+    if (!m) { toast('No more changes planned'); return; }
+    if (m.t <= now + 5) { toast('A change is due now'); return; }
+    g.clock = { half: g.clock.half || 1, e: m.t, s: null };
+    saveG(g);
+    toast(`Jumped to ${clockLabel(m.t, cfg())} · change due`);
+  },
+  // auto-play fast, letting the chosen coach handle changes, until someone new needs a look
+  simrun: (d, X) => {
+    if (A.sim.run) { const sp = A.sim.run.prevSpeed; A.sim.run = null; pauseClock(); A.speed = sp || 1; return; }
+    const g = X.g; if (!g || g.status === 'done') return;
+    A.sim.run = { seen: new Set(Object.values(X.HL || {}).filter(r => r.lv >= 2).map(r => r.p)), prevSpeed: A.speed };
+    actions.simspeed({ v: 60 });
+  },
   demo: () => {
     const names = ['Ava', 'Ben', 'Cal', 'Dev', 'Eli', 'Finn', 'Gus', 'Hal'];
     A.team = { players: names.map((n, i) => ({ id: 'd' + i, name: n, pos: [['D'], ['W'], ['W'], ['P'], ['D', 'W'], ['W', 'P'], ['D'], ['W']][i], gkOk: i % 3 === 0, rot: 2, note: '' })), settings: {} };
@@ -538,6 +575,55 @@ const actions = {
     actions.newgame();
   },
 };
+
+function pauseClock() {
+  const g = game();
+  if (g?.clock?.s) { g.clock = { ...g.clock, e: elapsed(g), s: null }; saveG(g); }
+}
+// At the end of a half: start the next one (or stop at full time). True if it handled things.
+function simHalfEnd(g) {
+  const c = cfg(), h = g.clock?.half || 1;
+  if (elapsed(g) < h * c.H) return false;
+  if (h < c.halves) { g.clock = { half: h + 1, e: h * c.H, s: null }; saveG(g); toast('2nd half'); return false; }
+  A.sim.run = null; toast('Full time'); return true;
+}
+const rnd = a => a[Math.floor(Math.random() * a.length)];
+// One auto-play step: start the clock if needed, let the coach act on a due change, stop on a new concern.
+function simStep() {
+  const run = A.sim?.run, g = game();
+  if (!run || !g) return;
+  if (g.status === 'done' || simHalfEnd(g)) { A.sim.run = null; render(); return; }
+  let X = ctx();
+  if (!g.clock?.s) { actions.clock({}, X); X = ctx(); }
+  const m = X.P.moves[0];
+  if (m && m.kind !== 'start' && (m.due || m.t <= X.now + 5)) {
+    const coach = A.sim.coach, L = X.P.R.L;
+    const goalieOnly = m.kind === 'half' || (m.gk && m.gk.to);
+    if (coach === 'ignore' && m.gk && m.gk.to && L) {
+      // only the goalie turn: the new goalie swaps places with the old one (or the old one sits)
+      const nl = { gk: m.gk.to, slots: L.slots.map(p => p === m.gk.to ? L.gk : p) };
+      commit(nl, X);
+    } else if (coach === 'plan' || (coach === 'ignore' && m.kind === 'half') || (coach === 'off' && (goalieOnly || Math.random() > 0.4))) commit(m.after, X);
+    else if (coach === 'off' && L) {
+      // a coach's own call: a random bench kid for a random court kid, keeping a favourite on
+      const onc = E.onCourtOf(L), bench = X.P.R.ids.filter(p => X.P.R.avail[p] && !onc.includes(p));
+      const fav = [...L.slots].filter(Boolean).sort((x, y) => (X.HL[y]?.diff ?? 0) - (X.HL[x]?.diff ?? 0))[0], outs = L.slots.filter(p => p && p !== fav);
+      if (bench.length && outs.length) { const o = rnd(outs), i = rnd(bench); commit({ gk: L.gk, slots: L.slots.map(p => p === o ? i : p) }, X); }
+      mut(gg => { gg.holdUntil = X.now + 60 * cfg().rhythmMin; }, { noUndo: true });
+    } else mut(gg => { gg.holdUntil = Math.max(m.t, X.now) + 60; }, { noUndo: true });
+    X = ctx();
+  }
+  const flagged = Object.values(X.HL).filter(r => r.lv >= 2);
+  const fresh = flagged.filter(r => !run.seen.has(r.p));
+  run.seen = new Set(flagged.map(r => r.p));
+  if (fresh.length) {
+    A.sim.run = null; pauseClock(); A.speed = run.prevSpeed || 1;
+    toast(`Paused: ${fresh.map(r => `${name(r.p)} — ${r.tag}`).join(' · ')}`);
+    return;
+  }
+  render();
+}
+if (SIM) setInterval(simStep, 250);
 
 // ---------- events ----------
 document.addEventListener('click', ev => {
@@ -572,7 +658,7 @@ document.addEventListener('change', ev => {
         const b = store.parseBackup(txt);
         const m = store.mergeBackup(A.team, A.games, b);
         A.team = m.team; A.games = m.games;
-        saveT(); A.games.forEach(g => store.saveGame(g, A.games));
+        saveT(); A.games.forEach(g => DB.saveGame(g, A.games));
         A.importMsg = 'Imported: ' + [m.added && `${m.added} new game(s)`, m.restored && `${m.restored} deleted game(s) restored`, m.replaced && `${m.replaced} game(s) updated`, m.skipped && `${m.skipped} game(s) already up to date (kept yours)`, `${b.team.players.length - m.matched} new player(s)`, m.matched && `${m.matched} matched to existing names`].filter(Boolean).join(', ') + '.';
       } catch (e) { A.importMsg = 'Could not import: ' + e.message; }
       render();
@@ -606,7 +692,7 @@ function render() {
   else if (tab === 'timeline') main = timeline(X);
   else if (tab === 'report') main = reportView(X);
   else main = live(X);
-  $('#app').innerHTML = banners(tab, g) + main;
+  $('#app').innerHTML = (SIM ? simBar(A) : '') + banners(tab, g) + main;
   $('#abar').innerHTML = tab === 'live' && g ? actionBar(X) : '';
   $('#sheet').innerHTML = g || A.sheet?.type === 'update' ? sheet(X) : '';
   const t = A.toast && A.toast.until > Date.now() && !A.sel ? A.toast : null;
@@ -651,7 +737,7 @@ setInterval(() => {
   document.querySelectorAll('[data-since]').forEach(x => { x.textContent = mmss(now - +x.dataset.since); });
   document.querySelectorAll('[data-until]').forEach(x => { const u = +x.dataset.until; if (u <= now) stale = true; else x.textContent = 'in ' + mmss(u - now); });
   const idle = Date.now() - A.lastTouch > 2000 && !A.sheet && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
-  if (idle && (stale || Date.now() - lastFull > 5000 / Math.min(SPEED, 5))) { lastFull = Date.now(); render(); }
+  if (idle && (stale || Date.now() - lastFull > 5000 / Math.min(A.speed, 5))) { lastFull = Date.now(); render(); }
 }, 1000);
 
 // ---------- boot ----------
@@ -663,8 +749,15 @@ async function boot() {
   const cutoff = Date.now() - 30 * 864e5;
   for (const g of A.games.filter(x => x.deletedAt && x.deletedAt < cutoff)) {
     A.games = A.games.filter(x => x.id !== g.id);
-    store.deleteGame(g.id, A.games);
-    localStorage.removeItem(undoKey(g.id));
+    DB.deleteGame(g.id, A.games);
+    LS.removeItem(undoKey(g.id));
+  }
+  if (SIM) {
+    // practice copy of the roster; real games stay out so nothing can be changed by mistake
+    A.team = copy(A.team); A.games = [];
+    if (!A.team.players.length) { A.ready = true; actions.demo(); } else actions.newgame();
+    A.ready = false;
+    game().name = 'Sim game';
   }
   if (!kept().some(g => g.id === A.gid)) A.gid = null;
   A.warnDismissed = sessionStorage.getItem('fs.warnok') === '1';

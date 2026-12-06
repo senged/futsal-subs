@@ -637,3 +637,72 @@ export function health(P, now) {
   }
   return out;
 }
+
+// ---------- Lanes ----------
+// Balance over the whole game for each kid: credit played minus an even share earned while here,
+// in minutes. 0 = exactly fair. The value at `now` is health().diff, and the last point of the
+// plan is where the plan leaves them at the final whistle. Balance is piecewise linear, so the
+// points are the segment ends: on court climbs, in goal climbs slower, sitting falls, out is flat.
+export function lanes(P, now) {
+  const { R, S, c } = P;
+  const out = {};
+  for (const p of R.ids) {
+    const x = R.st[p];
+    if (!R.avail[p] && !x.availSec) continue;
+    const rate = S.projAvail[p] ? (S.evenCredit[p] || 0) / S.projAvail[p] : 0;
+    const slope = s => s === 'field' ? 1 - rate : s === 'gk' ? c.gkWeight - rate : s === 'bench' ? -rate : 0;
+    const walk = (segs, t0, b0, upto) => {
+      const pts = [[t0, b0]];
+      let t = t0, b = b0;
+      for (const sg of segs) {
+        const a = Math.max(sg.a, t0), e = Math.min(sg.b, upto);
+        if (e <= a) continue;
+        if (a > t) { pts.push([a, b]); t = a; } // gap = out, flat
+        b += slope(sg.s) * (e - a) / 60;
+        t = e;
+        pts.push([t, b]);
+      }
+      if (t < upto) pts.push([upto, b]);
+      return pts;
+    };
+    const past = walk(x.segs, 0, 0, now);
+    const b = past[past.length - 1][1];
+    const fut = R.avail[p] ? walk(P.future[p] || [], now, b, c.G) : [[now, b]];
+    const gk = [
+      ...x.segs.filter(s => s.s === 'gk' && s.a < now).map(s => ({ a: s.a, b: Math.min(s.b, now), fut: false })),
+      ...(R.avail[p] ? (P.future[p] || []).filter(s => s.s === 'gk').map(s => ({ a: s.a, b: s.b, fut: true })) : []),
+    ];
+    out[p] = { p, past, fut, gk, now: b, end: fut[fut.length - 1][1] };
+  }
+  return out;
+}
+
+// ---------- Queue ----------
+// Who most needs to go in (bench) and come off (court), with a plain reason.
+// `next` marks kids already in the first suggested change.
+export function queue(P, HL) {
+  const { R, c } = P;
+  const m = P.moves.find(x => x.kind !== 'start');
+  const nIn = new Set(), nOut = new Set();
+  if (m) {
+    m.swaps.forEach(s => { nIn.add(s.in); nOut.add(s.out); });
+    if (m.gk && m.gk.to) { nIn.add(m.gk.to); }
+  }
+  const rows = Object.values(HL).filter(r => r.where !== 'away');
+  const bench = rows.filter(r => r.where === 'bench').map(r => {
+    let why = 'rested';
+    if (r.restMin != null && r.restMin < c.minRestMin) why = 'just off';
+    if (r.cur >= c.maxSitMin) why = 'sat long';
+    if (Math.round(r.diff) <= -3) why = `owed ${-Math.round(r.diff)}m`;
+    return { ...r, why, next: nIn.has(r.p), score: -r.diff + 0.35 * Math.min(r.cur, 8) - (why === 'just off' ? 5 : 0) };
+  }).sort((a, b) => b.score - a.score);
+  const court = rows.filter(r => r.where === 'field').map(r => {
+    let why = 'fresh';
+    if (r.cur >= c.maxStintMin) why = 'tired';
+    else if (r.cur >= c.rhythmMin) why = 'due a rest';
+    if (Math.round(r.diff) >= 3) why = `ahead ${Math.round(r.diff)}m`;
+    return { ...r, why, next: nOut.has(r.p), score: r.diff + 0.4 * Math.max(0, r.cur - c.rhythmMin) };
+  }).sort((a, b) => b.score - a.score);
+  const gk = rows.find(r => r.where === 'gk') || null;
+  return { bench, court, gk, move: m || null };
+}
