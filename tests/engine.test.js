@@ -262,3 +262,14 @@ test('merging two players moves all their game data', async () => {
   assert.equal(g.avail.filter(p => p === 'p1').length, 1);
   assert.ok(team.players.find(p => p.id === 'p1').pos.includes('W'));
 });
+
+test('importing a game that was deleted brings it back', async () => {
+  const { mergeBackup, makeBackup } = await import('../src/store.js');
+  const team = mkTeam(3), g = mkGame(team);
+  const local = { ...g, deletedAt: 5, updated: 100 };
+  const m = mergeBackup(team, [local], makeBackup(team, [{ ...g, updated: 50 }]));
+  assert.equal(m.restored, 1);
+  assert.ok(!m.games[0].deletedAt);
+  const m2 = mergeBackup(team, [{ ...g, updated: 100 }], makeBackup(team, [{ ...g, updated: 50 }]));
+  assert.equal(m2.skipped, 1);
+});

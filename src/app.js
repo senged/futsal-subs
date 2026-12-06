@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-5';
+const VERSION = '2026.12.05-6';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -391,7 +391,8 @@ const actions = {
   },
   backup: async () => {
     const data = JSON.stringify(store.makeBackup(A.team, A.games));
-    const fname = `futsal-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const d0 = new Date(), p2 = x => String(x).padStart(2, '0');
+    const fname = `futsal-backup-${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}-${p2(d0.getHours())}${p2(d0.getMinutes())}.json`;
     const file = new File([data], fname, { type: 'application/json' });
     A.sheet = null;
     const done = () => { localStorage.setItem('fs.lastBackup', String(Date.now())); };
@@ -481,7 +482,7 @@ document.addEventListener('change', ev => {
         const m = store.mergeBackup(A.team, A.games, b);
         A.team = m.team; A.games = m.games;
         saveT(); A.games.forEach(g => store.saveGame(g, A.games));
-        A.importMsg = `Imported: ${m.added} new game(s), ${b.team.players.length - m.matched} new player(s)${m.matched ? `, ${m.matched} matched to existing names` : ''}.`;
+        A.importMsg = 'Imported: ' + [m.added && `${m.added} new game(s)`, m.restored && `${m.restored} deleted game(s) restored`, m.replaced && `${m.replaced} game(s) updated`, m.skipped && `${m.skipped} game(s) already up to date (kept yours)`, `${b.team.players.length - m.matched} new player(s)`, m.matched && `${m.matched} matched to existing names`].filter(Boolean).join(', ') + '.';
       } catch (e) { A.importMsg = 'Could not import: ' + e.message; }
       render();
     });

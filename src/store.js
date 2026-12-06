@@ -155,12 +155,14 @@ export function mergeBackup(team, games, b) {
   }
   if (!team || !team.players.length) t.settings = { ...(b.team.settings || {}) };
   const out = [...games];
-  let added = 0;
+  let added = 0, replaced = 0, restored = 0, skipped = 0;
   for (const g0 of b.games) {
     const g = Object.keys(map).length ? remapGame(JSON.parse(JSON.stringify(g0)), map) : g0;
     const i = out.findIndex(x => x.id === g.id);
     if (i < 0) { out.push(g); added++; }
-    else if ((g.updated || 0) > (out[i].updated || 0)) out[i] = g;
+    else if (out[i].deletedAt && !g.deletedAt) { out[i] = g; restored++; } // importing a deleted game brings it back
+    else if ((g.updated || 0) > (out[i].updated || 0)) { out[i] = g; replaced++; }
+    else skipped++;
   }
-  return { team: t, games: out, added, matched: Object.keys(map).length };
+  return { team: t, games: out, added, replaced, restored, skipped, matched: Object.keys(map).length };
 }
