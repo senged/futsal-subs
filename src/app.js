@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-13';
+const VERSION = '2026.12.05-14';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 

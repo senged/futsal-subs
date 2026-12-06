@@ -631,7 +631,9 @@ export function health(P, now) {
     }
     // the note lists every amber/red issue, worst first ("Waiting too long · 8 min behind · sat 13 of 20")
     if (lv >= 2) tag = notes.filter(n => n[0] >= 2).sort((a, b) => b[0] - a[0]).map(n => n[1]).join(' · ');
-    out.push({ p, where, cur, played, fairNow, diff, lv, tag, half, halfGk, halfSat, halfFair, hEl, nowLv, halfLv, gameLv, restMin, endMin, floorMin, fieldM, gkM, sat, present });
+    // whole-game trend: even share of court time for the game, and what the plan still gives them
+    const evenMin = (S.even[p] || 0) / 60, planMin = Math.max(0, endMin - played);
+    out.push({ p, where, cur, played, fairNow, diff, lv, tag, evenMin, planMin, half, halfGk, halfSat, halfFair, hEl, nowLv, halfLv, gameLv, restMin, endMin, floorMin, fieldM, gkM, sat, present });
   }
   return out;
 }

@@ -345,3 +345,16 @@ test('health shows total sit time and keeps kids who are out, without warnings',
   assert.ok(Math.abs(h.p6.sat - 2) < 0.01, 'sat only while here');
   assert.match(h.p5.tag, /sat 10 of 10/);
 });
+
+test('health gives a whole-game trend: played now, what the plan adds, even share', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  g.events.push({ id: 'o', n: 50, t: 120, kind: 'avail', p: 'p6', on: false });
+  const t = 10 * 60, P = project(team, g, t);
+  const h = Object.fromEntries(health(P, t).map(r => [r.p, r]));
+  for (const r of Object.values(h)) assert.ok(Math.abs(r.played + r.planMin - r.endMin) < 0.01, r.p);
+  assert.equal(h.p6.planMin, 0, 'kid who is out gets nothing planned');
+  assert.ok(h.p5.planMin > 15, 'bench kid gets court time planned: ' + h.p5.planMin.toFixed(1));
+  // 6 kids here for most of the game share 5 spots: even share is a bit under 40 of 48 min
+  assert.ok(h.p5.evenMin > 30 && h.p5.evenMin < 48, 'even ' + h.p5.evenMin.toFixed(1));
+});

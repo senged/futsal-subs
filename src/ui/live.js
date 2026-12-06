@@ -59,10 +59,8 @@ function upNext(X) {
   return h + '</section>';
 }
 
-// Three questions per kid, each a small cell that colors itself when it needs attention:
-//   Now  – how long on court / sitting right now (line = alert time)
-//   Half – share of this half on court (line = even share)
-//   Game – minutes ahead/behind an even share so far (goal minutes count less)
+// Health answers one question per kid: will they end the game fair? The live on/sat timer and
+// the ±N so far are on the court tiles; nowCell is only used in the tapped-kid bar.
 // A plain-words note appears under a kid only when something is amber or red.
 const tone = lv => lv >= 3 ? 'bad' : lv >= 2 ? 'warn' : '';
 export function nowCell(r, c) {
@@ -72,39 +70,36 @@ export function nowCell(r, c) {
   const lbl = r.where === 'bench' ? 'sat' : r.where === 'gk' ? '🧤' : 'on';
   return `<span class="hc ${tone(r.nowLv)}"><i class="hf ${r.where}" style="width:${w.toFixed(1)}%"></i>${r.where === 'gk' ? '' : '<i class="hlim" style="left:66.7%"></i>'}<span class="hl">${lbl} ${mmss(r.cur * 60)}</span></span>`;
 }
-// stacked bar of the time a kid was here: court (green), goal (yellow), sitting (gray); line = even share
-const stack = (field, gk, sat, fairOn, lv, label, right = '') => {
-  const tot = field + gk + sat || 1, pc = v => (100 * v / tot).toFixed(1) + '%';
-  return `<span class="hc st ${tone(lv)}"><i class="sf" style="width:${pc(field)}"></i><i class="sg" style="left:${pc(field)};width:${pc(gk)}"></i><i class="ss" style="left:${pc(field + gk)};right:0"></i><i class="hlim" style="left:${pc(Math.min(tot, fairOn))}"></i><span class="hl">${label}</span>${right ? `<span class="hr">${right}</span>` : ''}</span>`;
-};
-function halfCell(r) {
-  return stack(r.half - r.halfGk, r.halfGk, r.halfSat, r.halfFair, r.halfLv, `on ${Math.round(r.half)}`);
+// Whole-game trend for one kid, on a minute scale shared by every row so bars compare:
+// court so far (green), goal so far (yellow), what the plan still gives them (faded), line = even share.
+const endOf = r => r.played + r.planMin;
+export const trendScale = rows => Math.max(1, ...rows.map(r => Math.max(endOf(r), r.evenMin))) * 1.04;
+export function trendBar(r, scale) {
+  const pc = v => (100 * Math.max(0, v) / scale).toFixed(1) + '%';
+  return `<span class="hc tb ${r.where === 'away' ? '' : tone(r.gameLv)}"><i class="tf" style="width:${pc(r.fieldM)}"></i><i class="tg" style="left:${pc(r.fieldM)};width:${pc(r.gkM)}"></i><i class="tp" style="left:${pc(r.played)};width:${pc(r.planMin)}"></i><i class="hlim" style="left:${pc(r.evenMin)}"></i></span>`;
 }
-export function gameCell(r) {
-  const m = Math.round(r.diff), pm = m > 0 ? '+' + m : m < 0 ? '−' + -m : '±0';
-  return stack(r.fieldM, r.gkM, r.sat, r.fairNow, r.gameLv, `sat ${Math.round(r.sat)}`, r.where === 'away' ? '' : pm);
-}
+export const trendLabel = (r, live) => `<span class="tl">${live && r.where !== 'away' ? `${Math.round(r.played)}<span class="mut">→</span>${Math.round(endOf(r))}` : Math.round(r.played)}</span>`;
 function healthCard(X) {
   const { P, now, g, c } = X;
   const rows = Object.values(X.HL);
   if (!rows.length || !P.R.L) return '';
-  const order = { field: 0, gk: 0, bench: 1, away: 2 };
-  rows.sort((a, b) => (a.where === 'away') - (b.where === 'away') || b.lv - a.lv || order[a.where] - order[b.where] || a.diff - b.diff);
+  // problems first, then whoever the plan leaves furthest under an even share
+  rows.sort((a, b) => (a.where === 'away') - (b.where === 'away') || b.lv - a.lv || (endOf(a) - a.evenMin) - (endOf(b) - b.evenMin));
   const live = g.status !== 'done';
+  const scale = trendScale(rows);
   const issues = rows.filter(r => r.lv >= 2).length;
   const sp = spread(P);
   const fair = sp <= 3 ? '<span class="okc">plan ends fair ✓</span>' : `<span class="${sp <= 5 ? 'warnc' : 'badc'}">plan ends ${Math.round(sp)}m apart</span>`;
   const head = issues ? `<span class="badc">${issues} need${issues > 1 ? '' : 's'} a look</span>` : '<span class="okc">everyone OK</span>';
   return `<section class="card"><div class="row sp"><h2>Health</h2><span class="small">${live ? head + ' · ' : ''}${fair}</span></div>
-    <div class="health"><div class="hhead"><span></span><span>Now</span><span>This half</span><span>Whole game</span></div>
+    <div class="health">
     ${rows.map(r => `<button class="hrow lv${r.lv} ${r.where === 'away' ? 'out' : ''} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
-      <span class="hn">${esc(X.name(r.p))}</span>${live ? nowCell(r, c) : '<span></span>'}${halfCell(r)}${gameCell(r)}
+      <span class="hn">${r.where === 'gk' ? '🧤 ' : ''}${esc(X.name(r.p))}</span>${trendBar(r, scale)}${trendLabel(r, live)}
       ${r.lv >= 2 || r.where === 'away' ? `<span class="hnote">${esc(r.tag)}</span>` : ''}</button>`).join('')}</div>
     <details class="hk"><summary class="small">How to read this</summary><div class="small mut">
-      <b>Now</b>: time on court (green) or sitting (gray) right now; the line is your alert time (${c.maxStintMin} on / ${c.maxSitMin} sitting).<br>
-      <b>This half</b> and <b>Whole game</b>: how the time they've been here split up: on court (green), in goal (yellow), sitting (gray). The line is an even share of court time. Whole game shows total minutes sat, and on the right minutes ahead (+) or behind (−) an even share; goal minutes count ${Math.round(c.gkWeight * 100)}% there, so goalies show as owed court time.<br>
-      Kids marked out (hurt / left) stay listed at the bottom; their fair share pauses while they're out.<br>
-      A cell turns amber or red when it needs attention. The suggestions above already work toward fixing these.</div></details></section>`;
+      Minutes for the whole game: on court so far (green), in goal (yellow), and what the plan still gives them (faded). Numbers are minutes now → by the end.<br>
+      The line is an even share of court time. Goal minutes count ${Math.round(c.gkWeight * 100)}%, so goalies end a little past it on purpose.<br>
+      Kids marked out stay at the bottom. A note shows only when someone needs a look; the suggestions above already work on it.</div></details></section>`;
 }
 
 function tile(p, X, where, slotName) {
@@ -236,6 +231,6 @@ export function actionBar(X) {
   if (away) return `<div class="abar"><span>${n} is out</span><button class="pri" data-act="back">Back in</button><button data-act="desel">Cancel</button></div>`;
   const hint = isGk ? 'Tap a bench or court player to put in goal' : onc ? 'Tap a bench player to sub in, or a court player to swap spots' : 'Tap a court player to swap with';
   const r = X.HL[p];
-  const facts = r ? `<div class="afacts">${nowCell(r, X.c)}${gameCell(r)}<span class="small ${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${r.lv >= 1 ? esc(r.tag) : `${Math.round(r.half)}m this half`}</span></div>` : '';
+  const facts = r ? `<div class="afacts">${nowCell(r, X.c)}<span class="atr">${trendBar(r, trendScale(Object.values(X.HL)))}${trendLabel(r, X.g.status !== 'done')}</span><span class="small ${r.lv >= 3 ? 'badc' : r.lv >= 2 ? 'warnc' : 'mut'}">${r.lv >= 1 ? esc(r.tag) : `${Math.round(r.half)}m this half`}</span></div>` : '';
   return `<div class="abar"><div class="hint"><b>${n}</b> · ${hint}</div>${facts}<div class="row">${!isGk && L ? '<button data-act="togoal">🧤 To goal</button>' : ''}<button data-act="out">Out (hurt / left)</button><button data-act="desel">Cancel</button></div></div>`;
 }
