@@ -82,16 +82,85 @@ export function parseBackup(text) {
 }
 
 // Merge: players by id (keep existing details, add new), games by id (newer wins).
+// Player matching by name: "Jonson" ~ "Johnson", "Milo" ~ "Milo K.", case and accents ignored.
+const norm = s => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+function edits(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+export function sameName(a, b) {
+  const x = norm(a).split(/\s+/), y = norm(b).split(/\s+/);
+  if (!x[0] || !y[0]) return false;
+  // last names must agree when both are given ("Milo K" vs "Milo Kane" ok, "Milo K" vs "Milo T" not)
+  if (x[1] && y[1] && x[1][0] !== y[1][0]) return false;
+  if (x[0] === y[0]) return true;
+  const short = Math.min(x[0].length, y[0].length);
+  return short >= 4 && edits(x[0], y[0]) <= (short >= 7 ? 2 : 1); // "Jonson" ~ "Johnson"
+}
+// Finds the one existing player that matches by name; null if none or more than one.
+export function matchPlayer(players, name) {
+  const exact = players.filter(q => norm(q.name) === norm(name));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const close = players.filter(q => sameName(q.name, name));
+  return close.length === 1 ? close[0] : null;
+}
+
+// Rewrites player ids in a game (map: oldId -> newId).
+export function remapGame(g, map) {
+  const r = p => (p && map[p]) || p;
+  g.avail = [...new Set((g.avail || []).map(r))];
+  for (const k in g.gkPlan || {}) g.gkPlan[k] = r(g.gkPlan[k]);
+  (g.pins || []).forEach(x => { x.out = r(x.out); x.in = r(x.in); });
+  (g.events || []).forEach(e => {
+    if (e.kind === 'line') { e.gk = r(e.gk); e.slots = e.slots.map(r); }
+    else if (e.kind === 'goal') { e.scorer = r(e.scorer); e.assist = r(e.assist); }
+    else if (e.kind === 'avail') e.p = r(e.p);
+  });
+  return g;
+}
+
+// Merges player `from` into player `into` across the team and all games.
+export function mergePlayers(team, games, from, into) {
+  const a = team.players.find(p => p.id === from), b = team.players.find(p => p.id === into);
+  if (!a || !b || from === into) return [];
+  b.pos = [...new Set([...(b.pos || []), ...(a.pos || [])])];
+  b.gkOk = b.gkOk || a.gkOk;
+  if (a.note && !(b.note || '').includes(a.note)) b.note = [b.note, a.note].filter(Boolean).join(' · ');
+  if (a.active !== false) b.active = true;
+  team.players = team.players.filter(p => p.id !== from);
+  const changed = [];
+  for (const g of games) {
+    const before = JSON.stringify(g);
+    remapGame(g, { [from]: into });
+    if (JSON.stringify(g) !== before) changed.push(g);
+  }
+  return changed;
+}
+
 export function mergeBackup(team, games, b) {
   const t = team ? JSON.parse(JSON.stringify(team)) : { players: [], settings: {} };
-  for (const p of b.team.players) if (!t.players.some(q => q.id === p.id)) t.players.push(p);
+  const map = {};
+  for (const p of b.team.players) {
+    if (t.players.some(q => q.id === p.id)) continue;
+    const m = matchPlayer(t.players.filter(q => !Object.values(map).includes(q.id)), p.name);
+    if (m) map[p.id] = m.id;
+    else t.players.push(p);
+  }
   if (!team || !team.players.length) t.settings = { ...(b.team.settings || {}) };
   const out = [...games];
   let added = 0;
-  for (const g of b.games) {
+  for (const g0 of b.games) {
+    const g = Object.keys(map).length ? remapGame(JSON.parse(JSON.stringify(g0)), map) : g0;
     const i = out.findIndex(x => x.id === g.id);
     if (i < 0) { out.push(g); added++; }
     else if ((g.updated || 0) > (out[i].updated || 0)) out[i] = g;
   }
-  return { team: t, games: out, added };
+  return { team: t, games: out, added, matched: Object.keys(map).length };
 }

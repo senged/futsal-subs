@@ -217,3 +217,48 @@ test('backup merge adds games and keeps existing players', async () => {
   assert.equal(m.added, 1);
   assert.throws(() => parseBackup('{"x":1}'));
 });
+
+test('name matching: spelling variants match, different kids do not', async () => {
+  const { sameName, matchPlayer } = await import('../src/store.js');
+  assert.ok(sameName('Jonson', 'Johnson'));
+  assert.ok(sameName('milo', 'Milo K.'));
+  assert.ok(sameName('Theo', 'theo'));
+  assert.ok(sameName('Zoe', 'Zoë'));
+  assert.ok(!sameName('Owen', 'Omar'));
+  assert.ok(!sameName('Nico', 'Nina'));
+  assert.ok(!sameName('Milo K', 'Milo T'));
+  assert.ok(!sameName('Ben', 'Ken'));
+  // ambiguous: two possible matches → no match
+  assert.equal(matchPlayer([{ id: 'a', name: 'Sam A' }, { id: 'b', name: 'Sam B' }], 'Sam'), null);
+});
+
+test('import matches players by name and remaps the game', async () => {
+  const { mergeBackup, makeBackup } = await import('../src/store.js');
+  const phone = { players: [{ id: 'x1', name: 'Kid0' }, { id: 'x2', name: 'kid1 ' }], settings: {} };
+  const team = mkTeam(3), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p0', 'p1']);
+  g.events.push({ id: 'gl', n: 9, t: 5, kind: 'goal', side: 'us', scorer: 'p1' });
+  const m = mergeBackup(phone, [], makeBackup(team, [g]));
+  assert.equal(m.matched, 2);
+  assert.deepEqual(m.team.players.map(p => p.id), ['x1', 'x2', 'p2']);
+  const ng = m.games[0];
+  assert.equal(ng.events[0].gk, 'x1');
+  assert.deepEqual(ng.events[0].slots, ['x2', 'p2', 'x1', 'x2']);
+  assert.equal(ng.events[1].scorer, 'x2');
+  assert.ok(ng.avail.includes('x1') && !ng.avail.includes('p0'));
+  assert.equal(g.events[0].gk, 'p0', 'backup object not mutated');
+});
+
+test('merging two players moves all their game data', async () => {
+  const { mergePlayers } = await import('../src/store.js');
+  const team = mkTeam(7), g = mkGame(team);
+  team.players.push({ id: 'dup', name: 'Kid1 copy', pos: ['W'], gkOk: true, rot: 2 });
+  addLine(g, 0, 'p0', ['dup', 'p2', 'p3', 'p4']);
+  g.avail.push('dup');
+  const changed = mergePlayers(team, [g], 'dup', 'p1');
+  assert.equal(changed.length, 1);
+  assert.ok(!team.players.some(p => p.id === 'dup'));
+  assert.equal(g.events[0].slots[0], 'p1');
+  assert.equal(g.avail.filter(p => p === 'p1').length, 1);
+  assert.ok(team.players.find(p => p.id === 'p1').pos.includes('W'));
+});

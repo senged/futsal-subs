@@ -1,5 +1,6 @@
 import { esc } from './common.js';
 import { cfg, POS } from '../engine.js';
+import { sameName } from '../store.js';
 
 const dots = r => ['', '●○○', '●●○', '●●●'][r || 2];
 
@@ -8,7 +9,7 @@ export function teamView(X) {
   const c = cfg(team);
   const act = team.players.filter(p => p.active !== false), arch = team.players.filter(p => p.active === false);
   let h = `<section class="card"><div class="row sp"><h2>Players</h2><span class="mut small">${act.length}</span></div>
-    <div class="mut small">Positions: D defender · W wing · P pivot. 🧤 = willing to play goal.</div>`;
+    <div class="mut small">Positions: D defender · W wing · P pivot. 🧤 = willing to play goal.</div>${dupView(X, act)}`;
   h += act.map(p => `<div class="prow">
       <input data-ch="pname" data-p="${p.id}" value="${esc(p.name)}" aria-label="Name">
       <div class="row">${POS.map(k => `<button class="mini ${(p.pos || []).includes(k) ? 'on' : ''}" data-act="pos" data-p="${p.id}" data-v="${k}">${k}</button>`).join('')}
@@ -39,4 +40,22 @@ export function teamView(X) {
     <div class="mut small">Version ${esc(A.version)}</div></section>`;
   if (!act.length) h += `<section class="card"><button data-act="demo">Load a demo team to try it</button></section>`;
   return h;
+}
+
+// Same kid entered twice (e.g. typed on the phone and imported): merge one into the other.
+function dupView(X, act) {
+  const { A } = X;
+  const pairs = [];
+  act.forEach((a, i) => act.slice(i + 1).forEach(b => { if (sameName(a.name, b.name)) pairs.push([b, a]); }));
+  const btn = (from, into) => {
+    const k = 'merge' + from.id + into.id;
+    return `<button class="small ${A.confirm === k ? 'danger' : ''}" data-act="mergep" data-from="${from.id}" data-into="${into.id}">${A.confirm === k ? `Tap again: merge ${esc(from.name)} into ${esc(into.name)}` : `Merge ${esc(from.name)} → ${esc(into.name)}`}</button>`;
+  };
+  const sel = A.mergeSel || {};
+  const opts = (id, v) => `<select id="${id}"><option value="">pick…</option>${act.map(p => `<option value="${p.id}" ${v === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+  const fromP = act.find(p => p.id === sel.from), intoP = act.find(p => p.id === sel.into);
+  return `${pairs.length ? `<div class="banner warn"><div><b>Same kid twice?</b> <span class="small">Merging moves all their minutes and goals to one name.</span></div><div class="row">${pairs.map(([f, t]) => btn(f, t)).join('')}</div></div>` : ''}
+    <details ${sel.open ? 'open' : ''}><summary>Merge two players</summary><div class="mut small">For a kid who shows up twice. All games move to the second name; the first is removed.</div>
+      <div class="row">${opts('mfrom', sel.from)}<span>into</span>${opts('minto', sel.into)}<button data-act="mergepick">Next</button></div>
+      ${fromP && intoP && fromP !== intoP ? `<div class="row">${btn(fromP, intoP)}</div>` : ''}</details>`;
 }

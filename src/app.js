@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-2';
+const VERSION = '2026.12.05-3';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -378,6 +378,20 @@ const actions = {
     A.confirm = null;
     const p = A.team.players.find(q => q.id === d.p); p.active = false; saveT();
   },
+  mergepick: () => { A.mergeSel = { open: true, from: $('#mfrom')?.value, into: $('#minto')?.value }; },
+  mergep: d => {
+    const k = 'merge' + d.from + d.into;
+    if (A.confirm !== k) { A.confirm = k; return; }
+    A.confirm = null;
+    const from = A.team.players.find(p => p.id === d.from)?.name, into = A.team.players.find(p => p.id === d.into)?.name;
+    const changed = store.mergePlayers(A.team, A.games, d.from, d.into);
+    saveT(); changed.forEach(g => saveG(g));
+    // undo stacks hold old ids; drop the ones for changed games
+    changed.forEach(g => localStorage.removeItem(undoKey(g.id)));
+    if (changed.some(g => g.id === A.gid)) A.undo = [];
+    A.mergeSel = null;
+    toast(`Merged ${from} into ${into}` + (changed.length ? ` · ${changed.length} game(s) updated` : ''));
+  },
   unarchive: d => { const p = A.team.players.find(q => q.id === d.p); p.active = true; saveT(); },
   demo: () => {
     const names = ['Ava', 'Ben', 'Cal', 'Dev', 'Eli', 'Finn', 'Gus', 'Hal'];
@@ -393,7 +407,7 @@ document.addEventListener('click', ev => {
   if (!b || b.disabled) return;
   A.lastTouch = Date.now();
   const d = b.dataset, a = d.act;
-  if (!['delgame', 'delev', 'archive'].includes(a)) A.confirm = null;
+  if (!['delgame', 'delev', 'archive', 'mergep'].includes(a)) A.confirm = null;
   const f = actions[a];
   if (!f) return;
   const r = f(d, ctx());
@@ -420,7 +434,7 @@ document.addEventListener('change', ev => {
         const m = store.mergeBackup(A.team, A.games, b);
         A.team = m.team; A.games = m.games;
         saveT(); A.games.forEach(g => store.saveGame(g, A.games));
-        A.importMsg = `Imported: ${b.team.players.length} players, ${m.added} new game(s).`;
+        A.importMsg = `Imported: ${m.added} new game(s), ${b.team.players.length - m.matched} new player(s)${m.matched ? `, ${m.matched} matched to existing names` : ''}.`;
       } catch (e) { A.importMsg = 'Could not import: ' + e.message; }
       render();
     });
