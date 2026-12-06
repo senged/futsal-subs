@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION on every deploy so phones pick up the new files.
-const VERSION = '2026.12.05-6';
+const VERSION = '2026.12.05-7';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'src/app.js', 'src/engine.js', 'src/store.js', 'src/migrate.js',

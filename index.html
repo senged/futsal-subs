@@ -67,6 +67,24 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--sel);outline-of
 .next{border-width:2px;border-color:var(--pri)}.next.due{background:var(--warnbg)}
 .lines{font-size:18px;display:flex;flex-direction:column;gap:4px}
 .then{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:6px}
+.srow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:2px 0}
+.srow:last-of-type{border-bottom:none}
+.stxt{flex:1;border:none;background:none;text-align:left;padding:8px 2px;font-size:18px;min-height:44px;border-radius:6px}
+.sgo{min-width:84px;font-size:16px;font-weight:700}
+.later{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:6px}
+.lrow{display:grid;grid-template-columns:52px 1fr;align-items:start;gap:4px}
+.lt{font-size:13px;padding-top:10px;font-variant-numeric:tabular-nums}
+.lsw .srow{border-bottom:none}.lsw .stxt{font-size:15px;min-height:36px;padding:6px 2px}
+.health{display:flex;flex-direction:column;gap:3px}
+.hrow{display:grid;grid-template-columns:minmax(64px,1fr) 64px 46px minmax(96px,1.4fr);align-items:center;gap:6px;text-align:left;padding:6px 8px;min-height:40px;border:none;border-left:4px solid transparent;border-radius:6px;background:var(--bg);font-size:14px}
+.hrow.sel{outline:3px solid var(--sel)}
+.hn{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hs{font-variant-numeric:tabular-nums;color:var(--mut);font-size:13px}.hs.field,.hs.gk{color:var(--fg)}
+.hm{font-variant-numeric:tabular-nums;font-weight:700;text-align:right}.hm small{font-weight:400;color:var(--mut)}
+.ht{font-size:13px;color:var(--mut);text-align:right}
+.hrow.lv1 .ht{color:var(--fg)}
+.hrow.lv2{border-left-color:var(--warn);background:var(--warnbg)}.hrow.lv2 .ht{color:var(--warn);font-weight:700}
+.hrow.lv3{border-left-color:var(--bad);background:var(--badbg)}.hrow.lv3 .ht{color:var(--bad);font-weight:700}
 .thenrow,.mrow{border:none;background:none;text-align:left;padding:6px 2px;min-height:0;font-size:14px;border-bottom:1px solid var(--line);border-radius:0}
 .mrow:last-child,.thenrow:last-child{border-bottom:none}
 /* tiles */

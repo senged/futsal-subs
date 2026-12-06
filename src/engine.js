@@ -6,7 +6,7 @@ export const DEFAULTS = {
   halfMin: 24,
   halves: 2,
   gkWeight: 0.6,     // a goalie minute counts this much toward fair share
-  floorMin: 20,      // minimum total minutes, warned about and boosted
+  floorPct: 0.75,    // minimum minutes = this share of an even split of today's court time
   rhythmMin: 4,      // suggested minutes between changes
   maxSwaps: 2,       // swaps per change (more allowed at half start)
   maxSitMin: 5,      // amber badge for sitting this long
@@ -145,12 +145,20 @@ export function shares(team, game, R, carry, weighted = true, final = false) {
     ids.forEach(p => (target[p] += adj[p] - mean));
   }
   ids.forEach(p => (target[p] = clamp(target[p], 0, projAvail[p])));
+  // even split of real court minutes among the kids here (late arrivals prorated),
+  // and the minimum as a share of it
+  const sa = ids.reduce((a, p) => a + projAvail[p], 0) || 1;
+  const even = {}, floor = {};
+  ids.forEach(p => {
+    even[p] = Math.min(projAvail[p], c.onCourt * G * projAvail[p] / sa);
+    floor[p] = c.floorPct * even[p];
+  });
   const accrued = {}, balance = {};
   ids.forEach(p => {
     accrued[p] = projAvail[p] ? target[p] * R.st[p].availSec / projAvail[p] : 0;
     balance[p] = credit(R.st[p], c) - accrued[p];
   });
-  return { ids, target, accrued, balance, projAvail, cap };
+  return { ids, target, accrued, balance, projAvail, cap, even, floor };
 }
 
 // ---------- Season ----------
@@ -270,7 +278,7 @@ export function project(team, game, now, games = []) {
   };
   const floorBoost = (p, tc) => {
     const tot = sim[p].field + sim[p].gk;
-    return (c.floorMin * 60 - tot) > 0.6 * (G - tc) ? 4 : 0;
+    return ((S.floor[p] || 0) - tot) > 0.6 * (G - tc) ? 4 : 0;
   };
   const hsOf = tc => Math.min(c.halves - 1, Math.floor(tc / H)) * H;
   const sinceEff = (p, tc) => Math.max(sim[p].since, hsOf(tc));
@@ -305,7 +313,7 @@ export function project(team, game, now, games = []) {
   const fieldPl = () => L.slots.filter(p => p && avail(p));
 
   // Builds the move at tc. kind: 'start' | 'half' | 'sub'
-  const decide = (tc, kind) => {
+  const decide = (tc, kind, pinOnly = false) => {
     const before = L ? { gk: L.gk, slots: [...L.slots] } : null;
     const swaps = [];
     let gkMove = null;
@@ -360,9 +368,9 @@ export function project(team, game, now, games = []) {
       if (b) { swaps.push({ out: L.slots[i], in: b, slot: i }); L.slots[i] = b; }
     }
     // greedy suggested swaps
-    let max = kind === 'half' ? 99 : Math.max(0, c.maxSwaps - swaps.filter(s => !s.viaGk).length);
+    let max = pinOnly ? 0 : kind === 'half' ? 99 : Math.max(0, c.maxSwaps - swaps.filter(s => !s.viaGk).length);
     // one extra swap if a bench kid would otherwise sit well past the alert before the next change
-    if (kind === 'sub') {
+    if (kind === 'sub' && !pinOnly) {
       const waiting = bench().filter(p => p !== L.gk).map(p => (tc + c.rhythmMin * 60 - sinceEff(p, tc)) / 60).sort((a, b) => b - a);
       if (waiting.length > max && waiting[max] >= c.maxSitMin + 2) max++;
     }
@@ -417,6 +425,14 @@ export function project(team, game, now, games = []) {
       if (s === 'field') tc = Math.min(tc, se0 + (c.maxStintMin + 3) * 60);
     }
     tc = Math.max(tc, t, lc + c.rhythmMin * 30);
+    // a locked swap happens when you set it, even right after another change
+    // (e.g. the other half of a two-kid change you did one at a time)
+    let pinOnly = false;
+    for (const pin of pins) {
+      if (usedPins.has(pin.id) || stOf(pin.in) !== 'bench' || !L.slots.includes(pin.out)) continue;
+      const pt = Math.max(Math.round(pin.t), t);
+      if (pt < tc - 60) { tc = pt; pinOnly = true; }
+    }
     // goalie boundary
     let nb = (segOf(c, t) + 1) * c.segLen;
     const curSeg = segOf(c, t), segStart = curSeg * c.segLen;
@@ -426,7 +442,7 @@ export function project(team, game, now, games = []) {
       const w = gp.plan[segOf(c, nb)];
       if (w && w !== L.gk) tc = nb;
     }
-    if (moves.length === 0 && hold) tc = Math.max(tc, hold);
+    if (moves.length === 0 && hold) { tc = Math.max(tc, hold); pinOnly = false; }
     tc = Math.round(tc);
     if (tc >= he - 45) {
       adv(he); restate();
@@ -434,7 +450,7 @@ export function project(team, game, now, games = []) {
       continue;
     }
     adv(tc); restate();
-    const m = decide(tc, 'sub');
+    const m = decide(tc, 'sub', pinOnly);
     restate();
     if (m) { if (tc <= now + 5) m.due = true; moves.push(m); lastChange = tc; }
     else { adv(Math.min(tc + 60, he)); restate(); }
@@ -472,7 +488,7 @@ export function alerts(team, game, P) {
   }
   for (const p of R.ids) {
     if (!R.avail[p] && !R.st[p].availSec) continue;
-    const tot = P.proj[p].total, floor = Math.min(c.floorMin * 60, S.projAvail[p] * 0.6);
+    const tot = P.proj[p].total, floor = S.floor[p] || 0;
     if (R.avail[p] && tot < floor - 30) add(3, p, `${name(p)} heading for ${Math.round(tot / 60)} min, under the ${Math.round(floor / 60)} min floor`);
   }
   const bal = R.ids.filter(p => R.avail[p]).map(p => S.balance[p] / 60);
@@ -544,4 +560,44 @@ export function shareText(team, game) {
   lines.push('', 'Minutes (total · in goal):');
   [...rows].sort((a, b) => b.total - a.total).forEach(r => lines.push(`${name(r.p)}: ${m(r.total)}${r.gk ? ` · ${m(r.gk)} GK` : ''}`));
   return lines.join('\n');
+}
+
+// ---------- Health ----------
+// One plain-language read per kid for the sideline: how long on/off right now,
+// minutes so far vs an even share so far, and the one thing worth doing about it.
+// lv: 3 act now, 2 soon, 1 note, 0 fine.
+export function health(P, now) {
+  const { R, S, c } = P;
+  const hs = Math.min(c.halves - 1, Math.floor(Math.max(0, now - 1) / c.H)) * c.H;
+  const started = !!R.L && now > hs;
+  const out = [];
+  for (const p of R.ids) {
+    const x = R.st[p];
+    if (!R.avail[p]) continue;
+    const where = x.state;
+    const cur = started ? (now - Math.max(x.since, hs)) / 60 : 0;
+    const played = (x.field + x.gk) / 60;
+    // even share so far, in real minutes, for the time this kid has been here
+    const fairNow = S.projAvail[p] ? (S.even[p] || 0) * x.availSec / S.projAvail[p] / 60 : 0;
+    const diff = played - fairNow;
+    const endMin = P.proj[p].total / 60, floorMin = (S.floor[p] || 0) / 60;
+    const restMin = x.lastOff != null && x.lastOff >= hs ? (now - x.lastOff) / 60 : null;
+    let lv = 0, tag = 'OK';
+    const set = (l, t) => { if (l > lv) { lv = l; tag = t; } };
+    if (where === 'field') {
+      if (cur >= c.maxStintMin + 3) set(3, 'Tired · sub out');
+      else if (cur >= c.maxStintMin) set(2, 'Getting tired');
+    }
+    if (where === 'bench') {
+      if (cur >= c.maxSitMin + 3) set(3, 'Waiting too long');
+      else if (cur >= c.maxSitMin) set(2, 'Ready to go in');
+      else if (started && restMin != null && restMin < c.minRestMin) set(1, 'Just came off');
+    }
+    if (endMin < floorMin - 0.5) set(3, `Heading under ${Math.round(floorMin)} min`);
+    if (diff <= -5) set(3, `${Math.round(-diff)} min behind`);
+    else if (diff <= -3) set(2, `${Math.round(-diff)} min behind`);
+    else if (diff >= 4 && where === 'field') set(1, `${Math.round(diff)} min ahead`);
+    out.push({ p, where, cur, played, fairNow, diff, lv, tag });
+  }
+  return out;
 }

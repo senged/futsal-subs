@@ -6,7 +6,7 @@ export function fromOldArtifact(dump) {
   const halfMin = Math.round((ot.halfSec || 1440) / 60);
   const team = {
     players: (ot.players || []).map(p => ({ id: p.id, name: p.name, pos: [], gkOk: false, rot: 2, note: '' })),
-    settings: { halfMin, floorMin: ot.floorMin ?? 20, carry: ot.carry !== false },
+    settings: { halfMin, carry: ot.carry !== false },
   };
   const games = (dump.games || []).map((g, i) => {
     let n = 0;

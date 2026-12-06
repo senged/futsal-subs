@@ -1,41 +1,72 @@
 import { esc, mmss, clockLabel, leftLabel, badge, strip, mins } from './common.js';
-import { slotNames, onCourtOf, spread, segOf } from '../engine.js';
+import { slotNames, onCourtOf, spread, health } from '../engine.js';
 
-const moveTitle = (m, X) => {
-  const { c, now } = X;
-  if (m.kind === 'start') return 'Starting five';
-  if (m.kind === 'half') return '2nd-half lineup';
-  if (m.due || m.t <= now + 5) return 'Change due now';
-  return `Next ~${leftLabel(m.t, c)} <span class="mut" data-until="${m.t}">in ${mmss(m.t - now)}</span>`;
-};
+// 📌 only for swaps the coach picked, not for the rest of a change being done one kid at a time
+const isPinned = (g, s) => (g.pins || []).some(p => p.out === s.out && p.in === s.in && !p.rest);
 
-function swapLines(m, X, compact) {
-  const n = X.name, sn = slotNames(X.c.onCourt), out = [];
-  if (m.gk && m.gk.to) out.push(`<span class="gkc">🧤 ${esc(n(m.gk.to))}</span>${m.gk.from ? ` <span class="mut">for ${esc(n(m.gk.from))}</span>` : ''}`);
-  for (const s of m.swaps) {
-    out.push(`<span class="in">▲ ${esc(n(s.in))}</span> <span class="mut">for</span> <span class="out">${esc(n(s.out))} ▼</span>${compact ? '' : ` <span class="mut small">${sn[s.slot] || ''}</span>`}${s.pinned ? ' 📌' : ''}`);
+// One row = one kid-for-kid swap (or one goalie change). Tap the words to change it,
+// tap the button to do it. Nothing moves until a button is tapped.
+function swapRow(m, i, k, X, act) {
+  const n = X.name;
+  let txt;
+  if (k === 'gk') {
+    const v = m.swaps.find(s => s.viaGk);
+    txt = `<span class="gkc">🧤 ${esc(n(m.gk.to))} to goal</span>${m.gk.from ? ` <span class="mut">· ${esc(n(m.gk.from))} ${v ? `to court, ${esc(n(v.out))} off` : m.gk.swapSlot != null ? 'to court' : 'off'}</span>` : ''}`;
+  } else {
+    const s = m.swaps[k];
+    txt = `<span class="in">▲ ${esc(n(s.in))}</span> <span class="mut">for</span> <span class="out">${esc(n(s.out))} ▼</span>${isPinned(X.g, s) ? ' <span class="pin" title="your pick">📌</span>' : ''}`;
   }
-  if (!out.length && m.kind === 'half') out.push('<span class="mut">Same five as the end of the 1st half</span>');
-  return out;
+  const edit = k === 'gk' ? `data-act="tab" data-v="timeline"` : `data-act="editswap" data-i="${i}" data-k="${k}"`;
+  return `<div class="srow"><button class="stxt" ${edit}>${txt}</button>${act ? `<button class="${m.due ? 'pri' : ''} sgo" data-act="subone" data-i="${i}" data-k="${k}">Sub ✓</button>` : ''}</div>`;
 }
+export const rowsOf = (m, i, X, act) => [
+  ...(m.gk && m.gk.to && m.kind !== 'start' ? [swapRow(m, i, 'gk', X, act)] : []),
+  ...m.swaps.map((s, k) => s.viaGk ? '' : swapRow(m, i, k, X, act)),
+].join('');
 
-function nextCard(X) {
-  const { P, g, c } = X;
+function upNext(X) {
+  const { P, g, c, now } = X;
   if (g.status === 'done') return '';
   const moves = P.moves;
-  if (!moves.length) return `<section class="card next"><div class="mut">No more changes suggested this game.</div></section>`;
+  if (!moves.length) return `<section class="card next"><h2>Up next</h2><div class="mut">No more changes suggested this game.</div></section>`;
   const m = moves[0];
-  let h = `<section class="card next ${m.due ? 'due' : ''}"><div class="row sp"><h2>${moveTitle(m, X)}</h2></div>`;
+  let h;
   if (m.kind === 'start') {
-    h += `<div class="lines"><div>🧤 <b>${esc(X.name(m.after.gk))}</b> · ${m.after.slots.map(p => esc(X.name(p))).join(', ')}</div></div>`;
-    h += `<div class="row"><button class="pri big" data-act="doit">Use this five</button><span class="mut small">or tap tiles below to change it</span></div>`;
+    h = `<section class="card next due"><h2>Starting five</h2>
+      <div class="lines"><div>🧤 <b>${esc(X.name(m.after.gk))}</b> · ${m.after.slots.map(p => esc(X.name(p))).join(', ')}</div></div>
+      <div class="row"><button class="pri big" data-act="doit">Use this five</button><span class="mut small">or tap two tiles above to swap them</span></div>`;
   } else {
-    h += `<div class="lines">${swapLines(m, X).map(l => `<div>${l}</div>`).join('')}</div>`;
-    h += `<div class="row"><button class="pri big" data-act="doit">Done ✓</button><button data-act="later">Later +1m</button><button data-act="editmove" data-i="0">Change</button></div>`;
+    const when = m.kind === 'half' ? '2nd half' : m.due || m.t <= now + 5 ? 'due now' : `in <span data-until="${m.t}">${mmss(m.t - now)}</span> <span class="mut">(~${leftLabel(m.t, c)})</span>`;
+    h = `<section class="card next ${m.due ? 'due' : ''}"><div class="row sp"><h2>Up next · ${when}</h2>${m.kind === 'sub' ? `<button class="mini" data-act="later">Not yet +1m</button>` : ''}</div>`;
+    const rows = rowsOf(m, 0, X, true);
+    h += rows || '';
+    if (!rows && m.kind === 'half') h += `<div class="srow"><span class="stxt mut">Same five as the end of the 1st half</span><button class="pri sgo" data-act="doit">Keep ✓</button></div>`;
   }
-  const rest = moves.slice(1, 3);
-  if (rest.length) h += `<div class="then">${rest.map((r, i) => `<button class="thenrow" data-act="editmove" data-i="${i + 1}"><span class="mut">then ~${r.kind === 'half' ? '2H start' : leftLabel(r.t, c)}</span> ${swapLines(r, X, true).join(' · ')}</button>`).join('')}</div>`;
+  const later = moves.slice(1, 3);
+  if (later.length) {
+    h += `<div class="later"><div class="mut small">Later</div>${later.map((r, j) => `<div class="lrow"><span class="lt mut">~${r.kind === 'half' ? '2H' : leftLabel(r.t, c)}</span><div class="lsw">${rowsOf(r, j + 1, X, false)}</div></div>`).join('')}</div>`;
+  }
+  h += `<div class="mut small">Tap a name to change the plan. Nobody moves until you tap <b>Sub</b>. ↶ Undo takes back any sub.</div>`;
   return h + '</section>';
+}
+
+// Plain read of every kid present: on/off clock, minutes vs an even share so far,
+// and one word on what (if anything) to do.
+function healthCard(X) {
+  const { P, now, g } = X;
+  const rows = health(P, now);
+  if (!rows.length) return '';
+  const order = { field: 0, gk: 0, bench: 1 };
+  rows.sort((a, b) => b.lv - a.lv || order[a.where] - order[b.where] || a.diff - b.diff);
+  const started = !!P.R.L;
+  const st = r => !started ? '' : r.where === 'bench' ? `sat ${mmss(r.cur * 60)}` : `${r.where === 'gk' ? '🧤 ' : 'on '}${mmss(r.cur * 60)}`;
+  const issues = rows.filter(r => r.lv >= 2).length;
+  return `<section class="card"><div class="row sp"><h2>Health</h2><span class="mut small">${issues ? `${issues} to look at` : started ? 'all good' : ''}</span></div>
+    <div class="health">${rows.map(r => `<button class="hrow lv${r.lv} ${X.A.sel === r.p ? 'sel' : ''}" data-act="tap" data-p="${r.p}">
+      <span class="hn">${esc(X.name(r.p))}</span><span class="hs ${r.where}">${st(r)}</span>
+      <span class="hm">${Math.round(r.played)}<small>/${Math.round(r.fairNow)}</small></span>
+      <span class="ht">${r.lv ? esc(r.tag) : ''}</span></button>`).join('')}</div>
+    <div class="mut small">Minutes played / even share so far.${g.status === 'done' ? '' : ' Tap a name to pick that kid for a swap.'}</div></section>`;
 }
 
 function tile(p, X, where, slotName) {
@@ -110,7 +141,6 @@ export function live(X) {
     <div class="row sp score"><button class="sbtn" data-act="goal" data-v="us">+ Us</button><div class="sc" data-act="tab" data-v="report"><b>${P.R.score.us}</b> – <b>${P.R.score.them}</b></div><button class="sbtn them" data-act="goal" data-v="them">+ Them</button></div>
     ${alertLine(X)}
   </section>`;
-  h += nextCard(X);
   if (L) {
     const onc = new Set(onCourtOf(L));
     const bench = X.order.filter(p => !onc.has(p) && P.R.avail[p]);
@@ -123,7 +153,9 @@ export function live(X) {
     if (notHere.length) h += `<div class="nothere"><span class="mut small">Not here yet · tap when they arrive</span><div class="chips">${notHere.map(p => `<button class="chip" data-act="arrive" data-p="${p.id}">+ ${esc(p.name)}</button>`).join('')}</div></div>`;
     h += `</section>`;
   }
-  h += `<section class="card"><div class="row sp"><h2>Activity</h2><span class="mut small"><i class="key f2"></i>field <i class="key gk"></i>goal <i class="key bn"></i>bench · − = short</span></div>${activity(X)}<div class="row"><button data-act="tab" data-v="timeline">Full timeline</button><button data-act="tab" data-v="report">Log &amp; report</button></div></section>`;
+  h += upNext(X);
+  if (g.status !== 'planned' || P.R.L) h += healthCard(X);
+  h += `<div class="row"><button data-act="tab" data-v="timeline">Whole-game timeline</button><button data-act="tab" data-v="report">Log &amp; report</button></div>`;
   return h;
 }
 

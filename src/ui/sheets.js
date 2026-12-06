@@ -45,19 +45,20 @@ export function sheet(X) {
       return `<button class="${cur === p ? 'on' : ''}" data-act="setgk" data-i="${i}" data-p="${p}">${esc(n(p))}${pl?.gkOk ? ' 🧤' : ''}</button>`;
     }).join('')}</div><div class="row"><button data-act="setgk" data-i="${i}" data-p="">Automatic</button></div>`);
   }
-  if (s.type === 'editmove') {
+  if (s.type === 'swap') {
     const m = P.moves[s.i];
-    if (!m || !m.before) {
-      if (m && m.kind === 'start') return wrap('Starting five', '<div class="mut">Tap tiles on the Live screen to change the starting five, then tap "Use this five".</div>');
-      return '';
-    }
+    if (!m || !m.before) return '';
     const before = m.before, onc = before.slots.filter(Boolean);
     const bench = avail.filter(p => p !== before.gk && !onc.includes(p) && !(m.gk && m.gk.to === p));
-    const d = s.draft;
-    return wrap(`Change at ~${clockLabel(m.t, c)}`, `<div class="mut">Pick who comes off and who goes on. Your choice is locked 📌; the rest re-plans around it.</div>
-      <h3>Off</h3><div class="pick">${onc.map(p => `<button class="${d.out.includes(p) ? 'on out' : ''}" data-act="mvout" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>
-      <h3>On</h3><div class="pick">${bench.map(p => `<button class="${d.in.includes(p) ? 'on in' : ''}" data-act="mvin" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>
-      <div class="row"><button class="pri" data-act="savemove" ${d.out.length === d.in.length && d.out.length ? '' : 'disabled'}>${d.out.length === d.in.length ? 'Lock this change' : 'Pick the same number off and on'}</button><button data-act="clearpins">Clear all locks</button></div>`);
+    const d = s.draft, changed = d.out !== s.orig.out || d.in !== s.orig.in;
+    const pinned = (g.pins || []).some(p => p.out === s.orig.out && p.in === s.orig.in);
+    const L = P.R.L, canNow = L && L.slots.includes(d.out) && !onCourtOf(L).includes(d.in);
+    const when = s.i === 0 ? 'Up next' : `Planned ~${clockLabel(m.t, c)}`;
+    return wrap(`${when}: ${esc(n(d.in))} for ${esc(n(d.out))}`, `
+      <h3>Going on</h3><div class="pick">${bench.map(p => `<button class="${d.in === p ? 'on' : ''}" data-act="swin" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>
+      <h3>Coming off</h3><div class="pick">${onc.map(p => `<button class="${d.out === p ? 'on out' : ''}" data-act="swout" data-p="${p}">${esc(n(p))}</button>`).join('')}</div>
+      <div class="mut small"><b>Save to plan</b> only changes the plan (📌), the rest re-plans around it. <b>Sub now</b> makes the swap on court. Both can be undone.</div>
+      <div class="row"><button class="pri" data-act="saveswap" ${changed ? '' : 'disabled'}>Save to plan</button>${canNow ? '<button data-act="swapnow">Sub now</button>' : ''}${pinned ? '<button data-act="unpinswap">Back to suggestion</button>' : ''}</div>`);
   }
   if (s.type === 'out') {
     const p = s.p, L = P.R.L, onc = L && onCourtOf(L).includes(p);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { replay, project, shares, cfg, report, shareText, alerts, carryForward, goaliePlan } from '../src/engine.js';
+import { replay, project, shares, cfg, report, shareText, alerts, carryForward, goaliePlan, health } from '../src/engine.js';
 import { fromOldArtifact } from '../src/migrate.js';
 
 const mkTeam = (n = 7, extra = {}) => ({
@@ -128,7 +128,7 @@ test('rotation nudge is subtle: ~1–4 min between top and low tiers, floor resp
   const tot = p => (R.st[p].field + R.st[p].gk) / 60;
   const hi = (tot('p0') + tot('p1')) / 2, lo = (tot('p5') + tot('p6')) / 2;
   assert.ok(hi - lo >= 1 && hi - lo <= 5, `tier gap ${(hi - lo).toFixed(1)}`);
-  for (const p of team.players) assert.ok(tot(p.id) >= cfg(team).floorMin - 0.5, p.id + ' under floor');
+  for (const p of team.players) assert.ok(tot(p.id) >= cfg(team).floorPct * 5 * 48 / 7 - 0.5, p.id + ' under floor');
 });
 
 test('pinned moves are respected', () => {
@@ -272,4 +272,40 @@ test('importing a game that was deleted brings it back', async () => {
   assert.ok(!m.games[0].deletedAt);
   const m2 = mergeBackup(team, [{ ...g, updated: 100 }], makeBackup(team, [{ ...g, updated: 50 }]));
   assert.equal(m2.skipped, 1);
+});
+
+test('minimum minutes scale with how many kids are here', () => {
+  const at = n => { const team = mkTeam(n), g = mkGame(team); const P = project(team, g, 0); return P.S.floor.p0 / 60; };
+  // 5 on court, 48 min: even share 240/n, minimum 75% of it
+  assert.ok(Math.abs(at(7) - 0.75 * 240 / 7) < 0.01);
+  assert.ok(Math.abs(at(10) - 0.75 * 240 / 10) < 0.01);
+  assert.ok(at(7) > at(10));
+});
+
+test('doing one swap of a two-kid change keeps the other one due now', () => {
+  const team = mkTeam(8), g = mkGame(team);
+  const P0 = project(team, g, 0);
+  apply(g, P0.moves[0], 0);
+  // find a suggested change with two swaps
+  let t = 0, m;
+  for (; t < 1400; t += 15) { m = project(team, g, t).moves[0]; if (m && m.swaps.length >= 2 && m.t <= t + 5) break; }
+  assert.ok(m && m.swaps.length >= 2, 'expected a two-swap change');
+  const [a, b] = m.swaps;
+  const L = replay(team, g, t).L;
+  addLine(g, t, L.gk, L.slots.map(x => x === a.out ? a.in : x));
+  g.pins = [{ id: 'k', t, out: b.out, in: b.in }];
+  const n = project(team, g, t + 3).moves[0];
+  assert.ok(n.t <= t + 5, 'next change should be due now, got +' + (n.t - t));
+  assert.ok(n.swaps.some(s => s.out === b.out && s.in === b.in));
+  assert.equal(n.swaps.length, 1, 'no extra swaps piled on');
+});
+
+test('health flags tired, waiting and behind', () => {
+  const team = mkTeam(7), g = mkGame(team);
+  addLine(g, 0, 'p0', ['p1', 'p2', 'p3', 'p4']);
+  const P = project(team, g, 10 * 60);
+  const h = Object.fromEntries(health(P, 10 * 60).map(r => [r.p, r]));
+  assert.equal(h.p1.lv, 3); assert.match(h.p1.tag, /Tired/);
+  assert.equal(h.p5.lv, 3); // sat 10 min and behind
+  assert.ok(h.p5.diff < -5);
 });

@@ -8,7 +8,7 @@ import { reportView, gamesView } from './ui/report.js';
 import { teamView } from './ui/team.js';
 import { sheet } from './ui/sheets.js';
 
-const VERSION = '2026.12.05-6';
+const VERSION = '2026.12.05-7';
 const qs = new URLSearchParams(location.search);
 const SPEED = Math.max(1, +qs.get('speed') || 1);
 
@@ -214,20 +214,72 @@ const actions = {
     return commit(m.after, X);
   },
   later: (d, X) => { const m = X.P.moves[0]; if (m) mut(g => { g.holdUntil = Math.max(m.t, X.now) + 60; }, { noUndo: true }); },
-  editmove: (d, X) => {
-    const i = +d.i, m = X.P.moves[i];
-    if (!m) return;
-    A.sheet = { type: 'editmove', i, t: m.t, draft: { out: m.swaps.filter(s => !s.viaGk).map(s => s.out), in: m.swaps.filter(s => !s.viaGk).map(s => s.in) } };
+  // do one swap (or the goalie change) from the plan, right now
+  subone: (d, X) => {
+    const i = +d.i, m = X.P.moves[i], L = X.P.R.L;
+    if (!m || !L) return;
+    const onc = E.onCourtOf(L);
+    const benchOk = q => q && X.P.R.avail[q] && !onc.includes(q);
+    const nl = { gk: L.gk, slots: [...L.slots] };
+    let did;
+    if (d.k === 'gk') {
+      const to = m.gk.to, old = L.gk, k = L.slots.indexOf(to);
+      if (k >= 0) { nl.gk = to; nl.slots[k] = old; }
+      else if (benchOk(to)) {
+        nl.gk = to;
+        const v = m.swaps.find(s => s.viaGk);
+        if (old && v && L.slots.includes(v.out)) nl.slots[L.slots.indexOf(v.out)] = old;
+      } else return toast(`${name(to)} can't go in goal right now`);
+      did = [m.swaps.find(s => s.viaGk)].filter(Boolean);
+    } else {
+      const s = m.swaps[+d.k];
+      if (!s || !L.slots.includes(s.out) || !benchOk(s.in)) return toast('That swap no longer fits who is on court');
+      nl.slots[L.slots.indexOf(s.out)] = s.in;
+      did = [s];
+    }
+    const before = X.L;
+    let ev;
+    mut(g => {
+      ev = logLine(g, nl, X.now);
+      // the rest of this change stays due now, so doing kids one at a time doesn't push them back
+      if (i === 0) {
+        const rest = m.swaps.filter(s => !s.viaGk && !did.includes(s) && nl.slots.includes(s.out) && !E.onCourtOf(nl).includes(s.in));
+        g.pins = (g.pins || []).filter(p => !rest.some(s => s.out === p.out || s.in === p.in));
+        rest.forEach(s => g.pins.push({ id: uid('pin'), t: X.now, out: s.out, in: s.in, rest: true }));
+      }
+    });
+    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}`, ev.id);
   },
-  mvout: d => { const x = A.sheet.draft.out; A.sheet.draft.out = x.includes(d.p) ? x.filter(q => q !== d.p) : [...x, d.p]; },
-  mvin: d => { const x = A.sheet.draft.in; A.sheet.draft.in = x.includes(d.p) ? x.filter(q => q !== d.p) : [...x, d.p]; },
-  savemove: (d, X) => {
-    const s = A.sheet, t = Math.max(s.t, X.now);
+  editswap: (d, X) => {
+    const i = +d.i, k = +d.k, m = X.P.moves[i], s = m && m.swaps[k];
+    if (!s) return;
+    A.sheet = { type: 'swap', i, t: m.t, orig: { out: s.out, in: s.in }, draft: { out: s.out, in: s.in } };
+  },
+  swout: d => { A.sheet.draft.out = d.p; },
+  swin: d => { A.sheet.draft.in = d.p; },
+  saveswap: (d, X) => {
+    const s = A.sheet, t = Math.max(s.t, X.now), { out, in: inn } = s.draft;
     A.sheet = null;
     mut(g => {
-      g.pins = (g.pins || []).filter(p => Math.abs(p.t - s.t) > 30);
-      s.draft.out.forEach((o, i) => g.pins.push({ id: uid('pin'), t, out: o, in: s.draft.in[i] }));
+      g.pins = (g.pins || []).filter(p => !(Math.abs(p.t - s.t) <= 60 && (p.out === s.orig.out || p.in === s.orig.in)) && p.out !== out && p.in !== inn);
+      g.pins.push({ id: uid('pin'), t, out, in: inn });
     });
+    toast(`Plan: ${name(inn)} for ${name(out)} 📌 · nobody moved yet`);
+  },
+  unpinswap: () => {
+    const s = A.sheet; A.sheet = null;
+    mut(g => { g.pins = (g.pins || []).filter(p => !(p.out === s.orig.out && p.in === s.orig.in)); });
+    toast('Back to the suggested plan');
+  },
+  swapnow: (d, X) => {
+    const s = A.sheet, L = X.P.R.L, { out, in: inn } = s.draft;
+    A.sheet = null;
+    if (!L || !L.slots.includes(out) || E.onCourtOf(L).includes(inn) || !X.P.R.avail[inn]) return toast('That swap no longer fits who is on court');
+    const nl = { gk: L.gk, slots: L.slots.map(x => x === out ? inn : x) };
+    const before = X.L;
+    let ev;
+    mut(g => { g.pins = (g.pins || []).filter(p => !(p.out === s.orig.out && p.in === s.orig.in)); ev = logLine(g, nl, X.now); });
+    toast(`${describe(before, nl)} · ${clockLabel(ev.t, cfg())}`, ev.id);
   },
   clearpins: () => { A.sheet = null; mut(g => { g.pins = []; }); },
   setgk: d => { A.sheet = null; mut(g => { g.gkPlan = { ...(g.gkPlan || {}) }; if (d.p) g.gkPlan[d.i] = d.p; else delete g.gkPlan[d.i]; }); },

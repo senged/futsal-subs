@@ -2,6 +2,13 @@ import { esc } from './common.js';
 import { cfg, POS } from '../engine.js';
 import { sameName } from '../store.js';
 
+// e.g. "8 kids today: even share 30 min, minimum 23"
+function floorHint(X) {
+  const { P, c } = X, n = P.R.ids.filter(p => P.R.avail[p]).length;
+  if (!n) return '';
+  const even = Math.min(c.G, c.onCourt * c.G / n) / 60;
+  return `${n} kids in the current game: even share ${Math.round(even)} min, minimum ${Math.round(even * c.floorPct)}`;
+}
 const dots = r => ['', '●○○', '●●○', '●●●'][r || 2];
 
 export function teamView(X) {
@@ -28,7 +35,7 @@ export function teamView(X) {
     ${num('onCourt', 'Players on court (incl. GK)', 1, 3, 11)}${num('halfMin', 'Half length (min)', 1, 5, 45)}
     ${num('rhythmMin', 'Change about every (min)', 0.5, 1, 15)}${num('maxSwaps', 'Swaps per change', 1, 1, 4)}
     ${num('maxSitMin', 'Sitting alert after (min)', 0.5, 1, 20)}${num('maxStintMin', 'On-court alert after (min)', 0.5, 1, 30)}
-    ${num('minRestMin', 'Min rest before back in (min)', 0.5, 0, 10)}${num('floorMin', 'Minimum minutes per kid', 1, 0, 60)}
+    ${num('minRestMin', 'Min rest before back in (min)', 0.5, 0, 10)}<label>Minimum time per kid<select data-ch="set" data-k="floorPct">${[0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9].map(v => `<option value="${v}" ${c.floorPct === v ? 'selected' : ''}>${Math.round(v * 100)}% of an even share</option>`).join('')}</select>${X.P ? `<small>${floorHint(X)}</small>` : ''}</label>
     ${num('gkSegs', 'Goalie turns per half', 1, 1, 4)}<label>Goal minute counts<select data-ch="set" data-k="gkWeight">${[0.5, 0.6, 0.7, 0.8, 1].map(v => `<option value="${v}" ${c.gkWeight === v ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}</select></label>
     </div>
     <label class="cb"><input type="checkbox" data-ch="setb" data-k="carry" ${c.carry ? 'checked' : ''}> Carry part of last games' shortfall into the next game</label>
